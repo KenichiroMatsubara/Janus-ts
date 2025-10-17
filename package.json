@@ -11,7 +11,8 @@
     "debug": "tsc && node --enable-source-maps dist/debugger.js",
     "compile": "tsc",
     "test:swap": "tsc && node --enable-source-maps dist/index.js tests/successes/swap.ja",
-    "test:fibonacci": "tsc && node --enable-source-maps dist/index.js tests/successes/fibonacci.ja"
+    "test:fibonacci": "tsc && node --enable-source-maps dist/index.js tests/successes/fibonacci.ja",
+    "test:perm_to_code": "tsc && node --enable-source-maps dist/index.js tests/successes/perm_to_code.ja"
   },
   "keywords": ["janus", "reversible", "interpreter", "debugger"],
   "author": "",

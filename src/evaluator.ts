@@ -13,8 +13,10 @@ export type Direction = 'forward' | 'backward';
 /**
  * 変数ストア
  * プログラムの状態を保持
+ * number: 整数変数
+ * number[]: 配列
  */
-export type Store = Map<string, number>;
+export type Store = Map<string, number | number[]>;
 
 /**
  * 実行履歴エントリ
@@ -93,6 +95,17 @@ export class Evaluator {
      * プログラムを実行
      */
     runProgram(): void {
+        // mainのローカル変数を初期化
+        for (const decl of this.program.main.localVars) {
+            if (decl.kind === 'int') {
+                this.state.store.set(decl.name, 0);
+            } else if (decl.kind === 'array') {
+                this.state.store.set(decl.name, new Array(decl.size).fill(0));
+            } else if (decl.kind === 'stack') {
+                this.state.store.set(decl.name, []);
+            }
+        }
+        
         this.evalProcedure(this.program.main);
     }
 
@@ -128,12 +141,24 @@ export class Evaluator {
                 this.evalFrom(stmt);
                 break;
 
+            case 'iterate':
+                this.evalIterate(stmt);
+                break;
+
             case 'swap':
                 this.evalSwap(stmt.lval1, stmt.lval2);
                 break;
 
             case 'call':
                 this.evalCall(stmt.name, stmt.args);
+                break;
+
+            case 'uncall':
+                this.evalUncall(stmt.name, stmt.args);
+                break;
+
+            case 'local':
+                this.evalLocal(stmt);
                 break;
 
             default:
@@ -146,50 +171,98 @@ export class Evaluator {
      * Janusの可逆性の核心部分
      */
     private evalAssign(lval: Lval, op: ModOp, expr: Expr): void {
-        // 現在はvarのみサポート
-        if (lval.kind !== 'var') {
-            throw new Error('配列アクセスは未実装です');
-        }
-
-        const varName = lval.name;
-        const currentValue = this.state.store.get(varName) || 0;
         const exprValue = this.evalExpr(expr);
 
-        let newValue: number;
+        if (lval.kind === 'var') {
+            // 通常の変数代入
+            const varName = lval.name;
+            const currentValue = this.state.store.get(varName);
+            
+            if (typeof currentValue === 'object') {
+                throw new Error(`${varName} は配列です`);
+            }
+            
+            const current = currentValue || 0;
+            let newValue: number;
 
-        if (this.state.direction === 'forward') {
-            switch (op) {
-                case '+=':
-                    newValue = currentValue + exprValue;
-                    break;
-                case '-=':
-                    newValue = currentValue - exprValue;
-                    break;
-                case '^=':
-                    // XOR代入 (可逆性の重要な演算)
-                    newValue = currentValue ^ exprValue;
-                    break;
-                default:
-                    throw new Error(`未知の演算子: ${op}`);
+            if (this.state.direction === 'forward') {
+                switch (op) {
+                    case '+=':
+                        newValue = current + exprValue;
+                        break;
+                    case '-=':
+                        newValue = current - exprValue;
+                        break;
+                    case '^=':
+                        newValue = current ^ exprValue;
+                        break;
+                    default:
+                        throw new Error(`未知の演算子: ${op}`);
+                }
+            } else {
+                // 逆方向実行
+                switch (op) {
+                    case '+=':
+                        newValue = current - exprValue;
+                        break;
+                    case '-=':
+                        newValue = current + exprValue;
+                        break;
+                    case '^=':
+                        newValue = current ^ exprValue;
+                        break;
+                    default:
+                        throw new Error(`未知の演算子: ${op}`);
+                }
             }
-        } else {
-            // 逆方向実行
-            switch (op) {
-                case '+=':
-                    newValue = currentValue - exprValue;  // 逆!
-                    break;
-                case '-=':
-                    newValue = currentValue + exprValue;  // 逆!
-                    break;
-                case '^=':
-                    newValue = currentValue ^ exprValue;  // 自己逆元
-                    break;
-                default:
-                    throw new Error(`未知の演算子: ${op}`);
+
+            this.state.store.set(varName, newValue);
+        } else if (lval.kind === 'array') {
+            // 配列要素への代入
+            const arrayName = lval.name;
+            const index = this.evalExpr(lval.index);
+            const arrayValue = this.state.store.get(arrayName);
+            
+            if (!Array.isArray(arrayValue)) {
+                throw new Error(`${arrayName} は配列ではありません`);
             }
+            
+            const current = arrayValue[index] || 0;
+            let newValue: number;
+
+            if (this.state.direction === 'forward') {
+                switch (op) {
+                    case '+=':
+                        newValue = current + exprValue;
+                        break;
+                    case '-=':
+                        newValue = current - exprValue;
+                        break;
+                    case '^=':
+                        newValue = current ^ exprValue;
+                        break;
+                    default:
+                        throw new Error(`未知の演算子: ${op}`);
+                }
+            } else {
+                // 逆方向実行
+                switch (op) {
+                    case '+=':
+                        newValue = current - exprValue;
+                        break;
+                    case '-=':
+                        newValue = current + exprValue;
+                        break;
+                    case '^=':
+                        newValue = current ^ exprValue;
+                        break;
+                    default:
+                        throw new Error(`未知の演算子: ${op}`);
+                }
+            }
+
+            arrayValue[index] = newValue;
         }
-
-        this.state.store.set(varName, newValue);
     }
 
     /**
@@ -198,37 +271,58 @@ export class Evaluator {
      * 
      * Janusの意味論:
      * - 順方向: E1が真ならS1を実行、偽ならS2を実行
-     * - E2は実行後のアサーション（どちらのブランチを取ったかを検証）
-     * - thenブランチを取った場合、実行後E2は真であるべき
-     * - elseブランチを取った場合、実行後E2は偽であるべき
+     * - E2は実行後のアサーション（両方のブランチの後で真でなければならない）
+     * - E1とE2の両方が満たされることで可逆性が保証される
      * 
      * TODO: 逆方向実行の処理を実装
      * ヒント: 順方向ではE1をテスト、逆方向ではE2をテスト
      */
     private evalIf(stmt: Stmt & { kind: 'if' }): void {
         if (this.state.direction === 'forward') {
-            const condition = this.evalExpr(stmt.entryTest);
+            const entryCondition = this.evalExpr(stmt.entryTest);
             
-            if (condition !== 0) {    // Janusでは0=false, それ以外=true
+            if (entryCondition !== 0) {
+                // E1が真: thenブランチを実行
                 this.evalBlock(stmt.thenBlock);
-                // 出口条件のアサーション - thenブランチを取った場合、E2は真であるべき
+                
+                // thenブランチの後、E2も真でなければならない
                 const exitCond = this.evalExpr(stmt.exitTest);
                 if (exitCond === 0) {
-                    throw new Error(`if文の出口条件が失敗しました: thenブランチ実行後、出口条件が偽です`);
+                    throw new Error(`if文の出口条件が失敗: thenブランチの後、出口条件が偽です`);
                 }
             } else {
+                // E1が偽: elseブランチを実行
                 this.evalBlock(stmt.elseBlock);
-                // 出口条件のアサーション - elseブランチを取った場合、E2は偽であるべき
+                
+                // elseブランチの後、E2も偽でなければならない
                 const exitCond = this.evalExpr(stmt.exitTest);
                 if (exitCond !== 0) {
-                    throw new Error(`if文の出口条件が失敗しました: elseブランチ実行後、出口条件が真です`);
+                    throw new Error(`if文の出口条件が失敗: elseブランチの後、出口条件が真です`);
                 }
             }
         } else {
-            // 逆方向実行
-            // TODO: ここを実装してください
-            // ヒント: 出口条件E2を使用してどちらのブロックが実行されたか判定
-            throw new Error('if文の逆方向実行の実装が必要です (学習課題)');
+            // 逆方向実行: E2を見てどちらのブランチを通ったか判定
+            const exitCondition = this.evalExpr(stmt.exitTest);
+            
+            if (exitCondition !== 0) {
+                // E2が真: thenブランチを逆実行
+                this.evalBlockBackward(stmt.thenBlock);
+                
+                // 逆実行後、E1も真でなければならない
+                const entryCond = this.evalExpr(stmt.entryTest);
+                if (entryCond === 0) {
+                    throw new Error(`if文の逆実行: thenブランチの逆実行後、入口条件が偽です`);
+                }
+            } else {
+                // E2が偽: elseブランチを逆実行
+                this.evalBlockBackward(stmt.elseBlock);
+                
+                // 逆実行後、E1も偽でなければならない
+                const entryCond = this.evalExpr(stmt.entryTest);
+                if (entryCond !== 0) {
+                    throw new Error(`if文の逆実行: elseブランチの逆実行後、入口条件が真です`);
+                }
+            }
         }
     }
 
@@ -253,7 +347,7 @@ export class Evaluator {
             // 終了条件をチェック
             let exitCond = this.evalExpr(stmt.exitTest);
             
-            // ループブロックを繰り返す
+            // exitCondが偽の間、loopブロック→doブロックを繰り返す
             while (exitCond === 0) {
                 this.evalBlock(stmt.loopBlock);
                 this.evalBlock(stmt.doBlock);
@@ -261,9 +355,80 @@ export class Evaluator {
             }
         } else {
             // 逆方向実行
-            // TODO: ここを実装してください
-            // ヒント: Jana.Evalの From処理を参考に
-            throw new Error('from文の逆方向実行の実装が必要です (学習課題)');
+            // 出口条件のアサーション
+            const exitCond = this.evalExpr(stmt.exitTest);
+            if (exitCond === 0) {
+                throw new Error('from文の逆実行: 出口条件が失敗しました');
+            }
+
+            // doブロックを逆実行
+            this.evalBlockBackward(stmt.doBlock);
+
+            // 入口条件をチェック
+            let entryCond = this.evalExpr(stmt.entryTest);
+            
+            // entryCondが偽の間、loopブロック逆実行→doブロック逆実行を繰り返す
+            while (entryCond === 0) {
+                this.evalBlockBackward(stmt.loopBlock);
+                this.evalBlockBackward(stmt.doBlock);
+                entryCond = this.evalExpr(stmt.entryTest);
+            }
+        }
+    }
+
+    /**
+     * iterate文の評価
+     * iterate int i = start by step to end ... end
+     */
+    private evalIterate(stmt: Stmt & { kind: 'iterate' }): void {
+        const startVal = this.evalExpr(stmt.start);
+        const stepVal = this.evalExpr(stmt.step);
+        const endVal = this.evalExpr(stmt.end);
+
+        if (this.state.direction === 'forward') {
+            // ループカウンタをローカル変数として追加
+            this.state.store.set(stmt.varName, startVal);
+
+            // stepが正なら i <= end, stepが負なら i >= end
+            if (stepVal > 0) {
+                while ((this.state.store.get(stmt.varName) as number) <= endVal) {
+                    this.evalBlock(stmt.body);
+                    const currentVal = this.state.store.get(stmt.varName) as number;
+                    this.state.store.set(stmt.varName, currentVal + stepVal);
+                }
+            } else if (stepVal < 0) {
+                while ((this.state.store.get(stmt.varName) as number) >= endVal) {
+                    this.evalBlock(stmt.body);
+                    const currentVal = this.state.store.get(stmt.varName) as number;
+                    this.state.store.set(stmt.varName, currentVal + stepVal);
+                }
+            } else {
+                throw new Error('iterate文のstepが0です');
+            }
+
+            // ループカウンタを削除
+            this.state.store.delete(stmt.varName);
+        } else {
+            // 逆方向実行
+            this.state.store.set(stmt.varName, endVal);
+
+            if (stepVal > 0) {
+                while ((this.state.store.get(stmt.varName) as number) >= startVal) {
+                    const currentVal = this.state.store.get(stmt.varName) as number;
+                    this.state.store.set(stmt.varName, currentVal - stepVal);
+                    this.evalBlockBackward(stmt.body);
+                }
+            } else if (stepVal < 0) {
+                while ((this.state.store.get(stmt.varName) as number) <= startVal) {
+                    const currentVal = this.state.store.get(stmt.varName) as number;
+                    this.state.store.set(stmt.varName, currentVal - stepVal);
+                    this.evalBlockBackward(stmt.body);
+                }
+            } else {
+                throw new Error('iterate文のstepが0です');
+            }
+
+            this.state.store.delete(stmt.varName);
         }
     }
 
@@ -291,35 +456,127 @@ export class Evaluator {
             throw new Error(`手続き ${name} が見つかりません`);
         }
 
-        // 引数の値を取得
+        // 引数の値を取得(配列の場合は参照渡し)
         const argValues = args.map(arg => {
-            if (arg.kind !== 'var') {
-                throw new Error('配列引数は未実装です');
+            if (arg.kind === 'var') {
+                return this.state.store.get(arg.name);
+            } else {
+                throw new Error('配列要素の引数は未実装です');
             }
-            return this.state.store.get(arg.name) || 0;
         });
 
         // ローカル変数を初期化
         proc.localVars.forEach(decl => {
             if (decl.kind === 'int') {
                 this.state.store.set(decl.name, 0);
+            } else if (decl.kind === 'array') {
+                this.state.store.set(decl.name, new Array(decl.size).fill(0));
+            } else if (decl.kind === 'stack') {
+                this.state.store.set(decl.name, []);
             }
         });
 
-        // 引数をローカル変数として設定
+        // 引数をローカル変数として設定(配列は参照)
         proc.params.forEach((param, i) => {
-            this.state.store.set(param.name, argValues[i]);
+            const val = argValues[i];
+            if (val !== undefined) {
+                this.state.store.set(param.name, val);
+            }
         });
 
         // 本体を実行
         this.evalBlock(proc.body);
 
-        // 引数を書き戻す
+        // 引数を書き戻す(配列は参照なので自動的に更新される)
         proc.params.forEach((param, i) => {
-            const val = this.state.store.get(param.name) || 0;
+            const val = this.state.store.get(param.name);
             if (args[i].kind === 'var') {
-                this.state.store.set(args[i].name, val);
+                this.state.store.set(args[i].name, val!);
             }
+        });
+    }
+
+    /**
+     * 手続きの逆呼び出しの評価 (uncall)
+     */
+    private evalUncall(name: string, args: Lval[]): void {
+        const proc = this.program.procedures.find(p => p.name === name);
+        if (!proc) {
+            throw new Error(`手続き ${name} が見つかりません`);
+        }
+
+        // 引数の値を取得(配列の場合は参照渡し)
+        const argValues = args.map(arg => {
+            if (arg.kind === 'var') {
+                return this.state.store.get(arg.name);
+            } else {
+                throw new Error('配列要素の引数は未実装です');
+            }
+        });
+
+        // ローカル変数を初期化
+        proc.localVars.forEach(decl => {
+            if (decl.kind === 'int') {
+                this.state.store.set(decl.name, 0);
+            } else if (decl.kind === 'array') {
+                this.state.store.set(decl.name, new Array(decl.size).fill(0));
+            } else if (decl.kind === 'stack') {
+                this.state.store.set(decl.name, []);
+            }
+        });
+
+        // 引数をローカル変数として設定(配列は参照)
+        proc.params.forEach((param, i) => {
+            const val = argValues[i];
+            if (val !== undefined) {
+                this.state.store.set(param.name, val);
+            }
+        });
+
+        // 本体を逆実行
+        this.evalBlockBackward(proc.body);
+
+        // 引数を書き戻す(配列は参照なので自動的に更新される)
+        proc.params.forEach((param, i) => {
+            const val = this.state.store.get(param.name);
+            if (args[i].kind === 'var') {
+                this.state.store.set(args[i].name, val!);
+            }
+        });
+    }
+
+    /**
+     * local文の評価
+     */
+    private evalLocal(stmt: { decls: any[], body: Stmt[], exitDecls: any[] }): void {
+        // ローカル変数を初期化
+        stmt.decls.forEach(decl => {
+            if (decl.kind === 'int') {
+                this.state.store.set(decl.name, 0);
+            } else if (decl.kind === 'array') {
+                if (decl.initial) {
+                    // 初期化リテラルがある場合
+                    const arr = new Array(decl.size).fill(0);
+                    for (let i = 0; i < decl.initial.length && i < decl.size; i++) {
+                        arr[i] = decl.initial[i];
+                    }
+                    this.state.store.set(decl.name, arr);
+                } else {
+                    // 初期化なしの場合は0埋め
+                    this.state.store.set(decl.name, new Array(decl.size).fill(0));
+                }
+            } else if (decl.kind === 'stack') {
+                this.state.store.set(decl.name, []);
+            }
+        });
+
+        // 本体を実行
+        this.evalBlock(stmt.body);
+
+        // ローカル変数を削除(実際にはチェックのみ)
+        stmt.exitDecls.forEach(decl => {
+            // TODO: 終了時の値をチェック
+            this.state.store.delete(decl.name);
         });
     }
 
@@ -329,6 +586,101 @@ export class Evaluator {
     private evalBlock(stmts: Stmt[]): void {
         for (const stmt of stmts) {
             this.evalStmt(stmt);
+        }
+    }
+
+    /**
+     * ブロックを逆順に逆実行
+     */
+    private evalBlockBackward(stmts: Stmt[]): void {
+        // 逆順に実行し、各文を逆実行
+        for (let i = stmts.length - 1; i >= 0; i--) {
+            this.evalStmtBackward(stmts[i]);
+        }
+    }
+
+    /**
+     * 文を逆実行
+     */
+    private evalStmtBackward(stmt: Stmt): void {
+        switch (stmt.kind) {
+            case 'assign':
+                // 逆演算: += -> -=, -= -> +=, ^= -> ^=
+                let inverseOp: ModOp;
+                if (stmt.op === '+=') inverseOp = '-=';
+                else if (stmt.op === '-=') inverseOp = '+=';
+                else inverseOp = '^='; // XORは自己逆元
+                
+                this.evalAssign(stmt.lval, inverseOp, stmt.expr);
+                break;
+
+            case 'swap':
+                // スワップは自己逆元
+                this.evalSwap(stmt.lval1, stmt.lval2);
+                break;
+
+            case 'if':
+                // if文の逆実行はevalIfで処理される
+                const savedDirection = this.state.direction;
+                this.state.direction = 'backward';
+                this.evalIf(stmt);
+                this.state.direction = savedDirection;
+                break;
+
+            case 'from':
+                // from文の逆実行はevalFromで処理される
+                const savedDir = this.state.direction;
+                this.state.direction = 'backward';
+                this.evalFrom(stmt);
+                this.state.direction = savedDir;
+                break;
+
+            case 'iterate':
+                // iterate文の逆実行はevalIterateで処理される
+                const savedDirIterate = this.state.direction;
+                this.state.direction = 'backward';
+                this.evalIterate(stmt);
+                this.state.direction = savedDirIterate;
+                break;
+
+            case 'call':
+                // callの逆はuncall
+                this.evalUncall(stmt.name, stmt.args);
+                break;
+
+            case 'uncall':
+                // uncallの逆はcall
+                this.evalCall(stmt.name, stmt.args);
+                break;
+
+            case 'local':
+                // localの逆実行: 
+                // 1. exitDeclsの変数を初期化
+                // 2. bodyを逆実行
+                // 3. declsの変数を削除
+                stmt.exitDecls.forEach(decl => {
+                    if (decl.kind === 'int') {
+                        this.state.store.set(decl.name, 0);
+                    } else if (decl.kind === 'array') {
+                        this.state.store.set(decl.name, new Array(decl.size || 0).fill(0));
+                    } else if (decl.kind === 'stack') {
+                        this.state.store.set(decl.name, []);
+                    }
+                });
+                
+                this.evalBlockBackward(stmt.body);
+                
+                stmt.decls.forEach(decl => {
+                    this.state.store.delete(decl.name);
+                });
+                break;
+
+            case 'skip':
+                // skipは何もしない
+                break;
+
+            default:
+                throw new Error(`逆実行未対応の文: ${(stmt as any).kind}`);
         }
     }
 
@@ -348,11 +700,43 @@ export class Evaluator {
                 if (value === undefined) {
                     throw new Error(`未定義の変数: ${expr.name}`);
                 }
+                if (Array.isArray(value)) {
+                    throw new Error(`${expr.name} は配列です。配列要素にアクセスするには [index] を使ってください`);
+                }
                 return value;
+            }
+
+            case 'array-access': {
+                const arrayValue = this.state.store.get(expr.name);
+                if (!Array.isArray(arrayValue)) {
+                    throw new Error(`${expr.name} は配列ではありません`);
+                }
+                const index = this.evalExpr(expr.index);
+                return arrayValue[index] || 0;
+            }
+
+            case 'size': {
+                const value = this.state.store.get(expr.name);
+                if (Array.isArray(value)) {
+                    return value.length;
+                }
+                throw new Error(`${expr.name} は配列ではありません`);
             }
 
             case 'binary':
                 return this.evalBinaryOp(expr.op, expr.left, expr.right);
+
+            case 'unary': {
+                const val = this.evalExpr(expr.expr);
+                switch (expr.op) {
+                    case 'not':
+                        return val === 0 ? 1 : 0;  // 論理否定: 0→1, それ以外→0
+                    case 'neg':
+                        return -val;  // 算術否定
+                    default:
+                        throw new Error(`未知の単項演算子: ${(expr as any).op}`);
+                }
+            }
 
             default:
                 throw new Error(`未知の式: ${(expr as any).kind}`);
@@ -372,15 +756,20 @@ export class Evaluator {
             case 'mul': return leftVal * rightVal;
             case 'div': return Math.floor(leftVal / rightVal);
             case 'mod': return leftVal % rightVal;
+            case 'pow': return Math.pow(leftVal, rightVal);
             case 'eq': return leftVal === rightVal ? 1 : 0;
             case 'neq': return leftVal !== rightVal ? 1 : 0;
             case 'lt': return leftVal < rightVal ? 1 : 0;
             case 'gt': return leftVal > rightVal ? 1 : 0;
             case 'le': return leftVal <= rightVal ? 1 : 0;
             case 'ge': return leftVal >= rightVal ? 1 : 0;
-            case 'and': return leftVal & rightVal;
-            case 'or': return leftVal | rightVal;
-            case 'xor': return leftVal ^ rightVal;
+            // ビット演算
+            case 'bitand': return leftVal & rightVal;
+            case 'bitor': return leftVal | rightVal;
+            case 'bitxor': return leftVal ^ rightVal;
+            // 論理演算（Janusでは1=真、0=偽）
+            case 'and': return (leftVal !== 0 && rightVal !== 0) ? 1 : 0;
+            case 'or': return (leftVal !== 0 || rightVal !== 0) ? 1 : 0;
             default:
                 throw new Error(`未知の演算子: ${op}`);
         }

@@ -23,9 +23,9 @@ export type BinaryOp =
     // 比較演算
     | 'eq' | 'neq' | 'lt' | 'gt' | 'le' | 'ge'
     // 論理演算
-    | 'land' | 'lor'
+    | 'and' | 'or'
     // ビット演算
-    | 'and' | 'or' | 'xor' | 'shl' | 'shr';
+    | 'bitand' | 'bitor' | 'bitxor' | 'shl' | 'shr';
 
 /**
  * 単項演算子
@@ -83,6 +83,7 @@ export type Stmt =
     | { kind: 'swap', lval1: Lval, lval2: Lval }
     | { kind: 'if', entryTest: Expr, thenBlock: Stmt[], elseBlock: Stmt[], exitTest: Expr }
     | { kind: 'from', entryTest: Expr, doBlock: Stmt[], loopBlock: Stmt[], exitTest: Expr }
+    | { kind: 'iterate', varName: string, start: Expr, step: Expr, end: Expr, body: Stmt[] }
     | { kind: 'call', name: string, args: Lval[] }
     | { kind: 'uncall', name: string, args: Lval[] }
     | { kind: 'push', value: Lval, stack: string }
