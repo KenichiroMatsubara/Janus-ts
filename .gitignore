@@ -1,0 +1,83 @@
+# Node / JavaScript / TypeScript
+node_modules/
+dist/
+build/
+lib/
+*.tsbuildinfo
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Runtime data
+.env
+.env.local
+.env.*.local
+
+# Dependency directories
+/.pnp
+.pnp.js
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor directories and files
+.vscode/
+.vscode/*
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# TypeScript
+dist/
+.tscache/
+/*.tsbuildinfo
+
+# Type declarations
+*.d.ts
+
+# Compiled source
+*.js
+*.cjs
+*.mjs
+*.js.map
+
+# Source map and sourcemap support
+*.map
+
+# Coverage
+.nyc_output/
+.coverage
+coverage/
+
+# Test output
+.jest
+test-results/
+
+# Temporary files
+*.tmp
+*.temp
+*.log
+*~
+*.swp
+*.bak
+
+# Python leftovers (kept from original template but safe to ignore)
+__pycache__/
+*.py[cod]
+*$py.class
+.python-version
+.mypy_cache/
+
+# Misc
+.DS_Store
+.idea/
+
+# Lockfiles (optional: if using one lockfile you may want to keep it in repo)
+# package-lock.json
+yarn.lock
+pnpm-lock.yaml

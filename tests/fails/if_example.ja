@@ -1,0 +1,9 @@
+// If statement example
+procedure main()
+    x += 10
+    
+    if x = 10 then
+        y += 20
+    else
+        y += 30
+    fi y = 20

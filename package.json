@@ -1,0 +1,23 @@
+{
+  "name": "janus-ts-debugger",
+  "version": "0.1.0",
+  "description": "最小限のJanus可逆プログラミング言語のインタプリタとデバッガー (学習用)",
+  "main": "dist/index.js",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsc && node dist/index.js",
+    "debug": "tsc && node --enable-source-maps dist/debugger.js",
+    "compile": "tsc",
+    "test:swap": "tsc && node --enable-source-maps dist/index.js tests/successes/swap.ja",
+    "test:fibonacci": "tsc && node --enable-source-maps dist/index.js tests/successes/fibonacci.ja"
+  },
+  "keywords": ["janus", "reversible", "interpreter", "debugger"],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  }
+}
