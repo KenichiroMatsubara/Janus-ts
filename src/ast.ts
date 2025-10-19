@@ -84,8 +84,8 @@ export type Stmt =
     | { kind: 'if', entryTest: Expr, thenBlock: Stmt[], elseBlock: Stmt[], exitTest: Expr }
     | { kind: 'from', entryTest: Expr, doBlock: Stmt[], loopBlock: Stmt[], exitTest: Expr }
     | { kind: 'iterate', varName: string, start: Expr, step: Expr, end: Expr, body: Stmt[] }
-    | { kind: 'call', name: string, args: Lval[] }
-    | { kind: 'uncall', name: string, args: Lval[] }
+    | { kind: 'call', name: string, args: Expr[] }
+    | { kind: 'uncall', name: string, args: Expr[] }
     | { kind: 'push', value: Lval, stack: string }
     | { kind: 'pop', value: Lval, stack: string }
     | { kind: 'local', decls: VarDecl[], body: Stmt[], exitDecls: VarDecl[] };

@@ -31,32 +31,42 @@ prog ::= p*                              プログラム
 p ::= procedure q(t x, ...) s            手続き定義
     | procedure main() v* s              mainエントリポイント
 
-v ::= int x | stack x                    変数宣言
+v ::= int x                              整数変数宣言
+    | int x[n]                           配列宣言
+    | int x[n] = {c, ...}                配列宣言(初期値付き)
+    | stack x                            スタック宣言
 
-t ::= int | stack                        型
+t ::= int | int[] | stack                型
 
 s ::= x ⊕= e                             修正代入
     | x <=> x                            スワップ
     | s ; s                              順次実行
     | if e then s else s fi e            可逆条件分岐
     | from e do s loop s until e         可逆ループ
-    | call q(x, ...)                     手続き呼び出し
-    | uncall q(x, ...)                   逆手続き呼び出し
+    | iterate int x = e by e to e s end  イテレーション
+    | call q(e, ...)                     手続き呼び出し
+    | uncall q(e, ...)                   逆手続き呼び出し
+    | local v s delocal v                局所変数
     | push(x, x) | pop(x, x)             スタック操作
     | skip                               空文
 
 ⊕ ::= + | - | ^                          可逆演算子
 
-e ::= c | x | e binop e                  式
+e ::= c | x | x[e]                       式
+    | e binop e | unop e                 演算
+    | size(x)                            配列サイズ
     | top(x) | empty(x)                  スタック述語
 
-binop ::= + | - | * | / | %              算術演算子
+binop ::= + | - | * | / | % | **         算術演算子
         | & | | | ^                      ビット演算子
         | && | ||                        論理演算子
         | < | > | = | != | <= | >=       比較演算子
 
+unop ::= ! | -                           単項演算子
+
 c ::= [0-9]+                             整数リテラル
 x ::= [a-zA-Z_][a-zA-Z0-9_]*             識別子
+n ::= [0-9]+                             配列サイズ(定数)
 ```
 
 ---
@@ -69,6 +79,7 @@ x ::= [a-zA-Z_][a-zA-Z0-9_]*             識別子
 procedure  main  int  stack
 if  then  else  fi
 from  do  loop  until
+iterate  by  to  end
 call  uncall
 local  delocal  ancilla  constant
 push  pop  top  empty  size
@@ -88,9 +99,9 @@ show  print  printf  error
 ### 演算子と記号
 
 ```
-+=  -=  ^=  <=>
++=  -=  ^=  <=>  **
 +  -  *  /  %
-&  |  ^  &&  ||
+&  |  ^  &&  ||  !
 <  >  =  !=  <=  >=
 (  )  [  ]  {  }  ,  ;
 ```
@@ -122,7 +133,9 @@ show  print  printf  error
 
 **低い↓**
 
-**結合性**: すべて左結合(べき乗`**`も左結合)
+**結合性**: 
+- べき乗 `**`: 右結合 (例: `2**3**2 = 2**(3**2) = 512`)
+- その他: 左結合
 
 **注意**: 論理演算子は短絡評価を**行わない** (すべての項を評価)
 
@@ -249,6 +262,48 @@ from e1 do s1 until e2
 
 ---
 
+### イテレーション (iterate)
+
+**構文:**
+```janus
+iterate int i = start by step to end
+  body
+end
+```
+
+**意味論:**
+- **前進実行**:
+  1. ループカウンタ`i`を`start`で初期化
+  2. `step > 0`の場合: `i <= end`の間、bodyを実行して`i += step`
+  3. `step < 0`の場合: `i >= end`の間、bodyを実行して`i += step`
+  4. ループ終了後、カウンタを削除
+
+- **後退実行**:
+  1. ループカウンタ`i`を`end`で初期化
+  2. `step > 0`の場合: `i >= start`の間、`i -= step`してbodyを逆実行
+  3. `step < 0`の場合: `i <= start`の間、`i -= step`してbodyを逆実行
+  4. ループ終了後、カウンタを削除
+
+**例:**
+```janus
+// 配列の初期化
+iterate int i = 0 by 1 to 15
+  arr[i] += i * 2
+end
+
+// 逆順イテレーション
+iterate int i = 10 by -1 to 0
+  process(arr[i])
+end
+```
+
+**制約:**
+- `step`は0であってはならない
+- ループカウンタ`i`はループ内でのみ有効
+- body内でカウンタの値を変更してはならない
+
+---
+
 ## 代入の可逆性
 
 ### 修正代入
@@ -367,7 +422,18 @@ uncall procedure_name(args...)
 
 - **call**: 手続き本体を前進実行
 - **uncall**: 手続き本体を後退実行
-- **制約**: 実引数は変数名のみ、同一変数の重複渡し禁止
+
+**引数の渡し方**:
+- **変数・配列要素**: 参照渡し（手続き内での変更が呼び出し元に反映される）
+- **式・リテラル**: 値渡し（読み取り専用、手続き内での変更は呼び出し元に反映されない）
+
+**例**:
+```janus
+call rotate_left(x, 16)        // x は参照渡し、16 は値渡し
+call process(arr[i], y + 1)    // arr[i] は参照渡し、y + 1 は値渡し
+```
+
+**制約**: 同一変数の重複渡し禁止
 
 **可逆性**:
 ```

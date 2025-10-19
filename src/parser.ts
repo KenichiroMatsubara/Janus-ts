@@ -9,7 +9,7 @@ interface Token {
     line: number;
 }
 
-const KEYWORDS = new Set(['procedure', 'skip', 'show', 'if', 'then', 'else', 'fi', 'int', 'stack', 'call', 'uncall', 'from', 'do', 'loop', 'until', 'local', 'delocal', 'iterate', 'by', 'to', 'end']);
+const KEYWORDS = new Set(['procedure', 'skip', 'show', 'if', 'then', 'else', 'fi', 'int', 'stack', 'call', 'uncall', 'from', 'do', 'loop', 'until', 'local', 'delocal', 'iterate', 'by', 'to', 'end', 'nil']);
 
 export class Lexer {
     private pos = 0;
@@ -281,7 +281,7 @@ export class Parser {
             const args = [];
             if (!this.check('PUNCTUATION', ')')) {
                 do {
-                    args.push(this.parseLval());
+                    args.push(this.parseExpression());
                 } while (this.match('PUNCTUATION', ','));
             }
             this.expect('PUNCTUATION', ')');
@@ -295,7 +295,7 @@ export class Parser {
             const args = [];
             if (!this.check('PUNCTUATION', ')')) {
                 do {
-                    args.push(this.parseLval());
+                    args.push(this.parseExpression());
                 } while (this.match('PUNCTUATION', ','));
             }
             this.expect('PUNCTUATION', ')');
@@ -311,7 +311,15 @@ export class Parser {
             
             // do ... loop ... until, do ... until, loop ... until のいずれか
             if (this.match('KEYWORD', 'do')) {
-                doBlock = this.parseBlock(['loop', 'until']);
+                // doブロックをパースする際、'loop'または'until'をターミネーターとする
+                // ただし、ネストしたfrom文の'do'は終端ではない
+                const stmts: Stmt[] = [];
+                while (!this.isAtEnd() && 
+                       !(this.check('KEYWORD', 'loop') || this.check('KEYWORD', 'until'))) {
+                    stmts.push(this.parseStatement());
+                }
+                doBlock = stmts;
+                
                 if (this.match('KEYWORD', 'loop')) {
                     // do ... loop ... until
                     loopBlock = this.parseBlock(['until']);
@@ -388,6 +396,36 @@ export class Parser {
         if (this.check('KEYWORD', 'delocal')) {
             // これは local 文の中で処理されるべき
             throw new Error('Unexpected delocal without local');
+        }
+
+        // iterate文
+        if (this.match('KEYWORD', 'iterate')) {
+            this.expect('KEYWORD', 'int');
+            const varName = this.expect('IDENTIFIER').value;
+            this.expect('OPERATOR', '=');
+            const start = this.parseExpression();
+            this.expect('KEYWORD', 'by');
+            const step = this.parseExpression();
+            this.expect('KEYWORD', 'to');
+            const end = this.parseExpression();
+            
+            const body = this.parseBlock(['end']);
+            this.expect('KEYWORD', 'end');
+            
+            return { kind: 'iterate', varName, start, step, end, body };
+        }
+
+        // push/pop文
+        if (this.check('IDENTIFIER') && (this.current().value === 'push' || this.current().value === 'pop')) {
+            const op = this.advance().value; // 'push' or 'pop'
+            this.expect('PUNCTUATION', '(');
+            const value = this.parseLval();
+            this.expect('PUNCTUATION', ',');
+            const stack = this.expect('IDENTIFIER').value;
+            this.expect('PUNCTUATION', ')');
+            return op === 'push' 
+                ? { kind: 'push', value, stack }
+                : { kind: 'pop', value, stack };
         }
 
         if (this.check('IDENTIFIER')) {
@@ -567,6 +605,11 @@ export class Parser {
             return { kind: 'number', value };
         }
 
+        // nil（空のスタック）
+        if (this.match('KEYWORD', 'nil')) {
+            return { kind: 'nil' };
+        }
+
         // 括弧で囲まれた式
         if (this.match('PUNCTUATION', '(')) {
             const expr = this.parseExpression();
@@ -582,6 +625,20 @@ export class Parser {
                 const arrayName = this.expect('IDENTIFIER').value;
                 this.expect('PUNCTUATION', ')');
                 return { kind: 'size', name: arrayName };
+            }
+            
+            // empty() 関数（スタックが空か）
+            if (name === 'empty' && this.match('PUNCTUATION', '(')) {
+                const stackName = this.expect('IDENTIFIER').value;
+                this.expect('PUNCTUATION', ')');
+                return { kind: 'empty', stack: stackName };
+            }
+            
+            // top() 関数（スタックのトップ要素）
+            if (name === 'top' && this.match('PUNCTUATION', '(')) {
+                const stackName = this.expect('IDENTIFIER').value;
+                this.expect('PUNCTUATION', ')');
+                return { kind: 'top', stack: stackName };
             }
             
             // 配列アクセス

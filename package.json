@@ -12,7 +12,8 @@
     "compile": "tsc",
     "test:swap": "tsc && node --enable-source-maps dist/index.js tests/successes/swap.ja",
     "test:fibonacci": "tsc && node --enable-source-maps dist/index.js tests/successes/fibonacci.ja",
-    "test:perm_to_code": "tsc && node --enable-source-maps dist/index.js tests/successes/perm_to_code.ja"
+    "test:perm_to_code": "tsc && node --enable-source-maps dist/index.js tests/successes/perm_to_code.ja",
+    "test:all-timeout": "tsc && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test_all_timeout.ps1"
   },
   "keywords": ["janus", "reversible", "interpreter", "debugger"],
   "author": "",

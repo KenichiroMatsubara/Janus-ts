@@ -157,6 +157,14 @@ export class Evaluator {
                 this.evalUncall(stmt.name, stmt.args);
                 break;
 
+            case 'push':
+                this.evalPush(stmt.value, stmt.stack);
+                break;
+
+            case 'pop':
+                this.evalPop(stmt.value, stmt.stack);
+                break;
+
             case 'local':
                 this.evalLocal(stmt);
                 break;
@@ -436,32 +444,135 @@ export class Evaluator {
      * スワップ文の評価
      */
     private evalSwap(lval1: Lval, lval2: Lval): void {
-        if (lval1.kind !== 'var' || lval2.kind !== 'var') {
-            throw new Error('配列アクセスのswapは未実装です');
+        // 値を取得
+        let val1: number | number[];
+        let val2: number | number[];
+
+        if (lval1.kind === 'var') {
+            val1 = this.state.store.get(lval1.name) || 0;
+        } else if (lval1.kind === 'array') {
+            const arrayValue = this.state.store.get(lval1.name);
+            if (!Array.isArray(arrayValue)) {
+                throw new Error(`${lval1.name} は配列ではありません`);
+            }
+            const index = this.evalExpr(lval1.index);
+            val1 = arrayValue[index] || 0;
+        } else {
+            throw new Error('Unexpected lval kind in swap');
         }
 
-        const val1 = this.state.store.get(lval1.name) || 0;
-        const val2 = this.state.store.get(lval2.name) || 0;
+        if (lval2.kind === 'var') {
+            val2 = this.state.store.get(lval2.name) || 0;
+        } else if (lval2.kind === 'array') {
+            const arrayValue = this.state.store.get(lval2.name);
+            if (!Array.isArray(arrayValue)) {
+                throw new Error(`${lval2.name} は配列ではありません`);
+            }
+            const index = this.evalExpr(lval2.index);
+            val2 = arrayValue[index] || 0;
+        } else {
+            throw new Error('Unexpected lval kind in swap');
+        }
 
-        this.state.store.set(lval1.name, val2);
-        this.state.store.set(lval2.name, val1);
+        // 値を設定
+        if (lval1.kind === 'var') {
+            this.state.store.set(lval1.name, val2);
+        } else if (lval1.kind === 'array') {
+            const arrayValue = this.state.store.get(lval1.name);
+            if (Array.isArray(arrayValue)) {
+                const index = this.evalExpr(lval1.index);
+                arrayValue[index] = val2 as number;
+            }
+        }
+
+        if (lval2.kind === 'var') {
+            this.state.store.set(lval2.name, val1);
+        } else if (lval2.kind === 'array') {
+            const arrayValue = this.state.store.get(lval2.name);
+            if (Array.isArray(arrayValue)) {
+                const index = this.evalExpr(lval2.index);
+                arrayValue[index] = val1 as number;
+            }
+        }
+    }
+
+    /**
+     * push文の評価
+     */
+    private evalPush(value: Lval, stackName: string): void {
+        const stack = this.state.store.get(stackName);
+        if (!Array.isArray(stack)) {
+            throw new Error(`${stackName} はスタックではありません`);
+        }
+        
+        let val: number;
+        if (value.kind === 'var') {
+            val = this.state.store.get(value.name) as number;
+        } else {
+            const arrayValue = this.state.store.get(value.name);
+            if (!Array.isArray(arrayValue)) {
+                throw new Error(`${value.name} は配列ではありません`);
+            }
+            const index = this.evalExpr(value.index);
+            val = arrayValue[index] || 0;
+        }
+        
+        stack.push(val);
+    }
+
+    /**
+     * pop文の評価
+     */
+    private evalPop(value: Lval, stackName: string): void {
+        const stack = this.state.store.get(stackName);
+        if (!Array.isArray(stack)) {
+            throw new Error(`${stackName} はスタックではありません`);
+        }
+        if (stack.length === 0) {
+            throw new Error(`スタック ${stackName} が空です`);
+        }
+        
+        const val = stack.pop();
+        if (val === undefined) {
+            throw new Error(`スタック ${stackName} が空です`);
+        }
+        
+        if (value.kind === 'var') {
+            this.state.store.set(value.name, val);
+        } else {
+            const arrayValue = this.state.store.get(value.name);
+            if (!Array.isArray(arrayValue)) {
+                throw new Error(`${value.name} は配列ではありません`);
+            }
+            const index = this.evalExpr(value.index);
+            arrayValue[index] = val as number;
+        }
     }
 
     /**
      * 手続き呼び出しの評価
      */
-    private evalCall(name: string, args: Lval[]): void {
+    private evalCall(name: string, args: Expr[]): void {
         const proc = this.program.procedures.find(p => p.name === name);
         if (!proc) {
             throw new Error(`手続き ${name} が見つかりません`);
         }
 
-        // 引数の値を取得(配列の場合は参照渡し)
+        // 引数の値を取得
+        // 変数・配列要素は参照渡し、それ以外は値渡し
         const argValues = args.map(arg => {
-            if (arg.kind === 'var') {
+            if (arg.kind === 'variable') {
                 return this.state.store.get(arg.name);
+            } else if (arg.kind === 'array-access') {
+                const arrayValue = this.state.store.get(arg.name);
+                if (!Array.isArray(arrayValue)) {
+                    throw new Error(`${arg.name} は配列ではありません`);
+                }
+                const index = this.evalExpr(arg.index);
+                return arrayValue[index] || 0;
             } else {
-                throw new Error('配列要素の引数は未実装です');
+                // 数値リテラルやその他の式は評価した値を渡す
+                return this.evalExpr(arg);
             }
         });
 
@@ -470,7 +581,15 @@ export class Evaluator {
             if (decl.kind === 'int') {
                 this.state.store.set(decl.name, 0);
             } else if (decl.kind === 'array') {
-                this.state.store.set(decl.name, new Array(decl.size).fill(0));
+                if (decl.initial) {
+                    const arr = new Array(decl.size).fill(0);
+                    for (let i = 0; i < decl.initial.length && i < decl.size; i++) {
+                        arr[i] = decl.initial[i];
+                    }
+                    this.state.store.set(decl.name, arr);
+                } else {
+                    this.state.store.set(decl.name, new Array(decl.size).fill(0));
+                }
             } else if (decl.kind === 'stack') {
                 this.state.store.set(decl.name, []);
             }
@@ -487,30 +606,45 @@ export class Evaluator {
         // 本体を実行
         this.evalBlock(proc.body);
 
-        // 引数を書き戻す(配列は参照なので自動的に更新される)
+        // 引数を書き戻す(変数・配列要素のみ)
         proc.params.forEach((param, i) => {
             const val = this.state.store.get(param.name);
-            if (args[i].kind === 'var') {
-                this.state.store.set(args[i].name, val!);
+            const arg = args[i];
+            if (arg.kind === 'variable') {
+                this.state.store.set(arg.name, val!);
+            } else if (arg.kind === 'array-access') {
+                const arrayValue = this.state.store.get(arg.name);
+                if (Array.isArray(arrayValue)) {
+                    const index = this.evalExpr(arg.index);
+                    arrayValue[index] = val as number;
+                }
             }
+            // それ以外（数値リテラル等）は書き戻さない
         });
     }
 
     /**
      * 手続きの逆呼び出しの評価 (uncall)
      */
-    private evalUncall(name: string, args: Lval[]): void {
+    private evalUncall(name: string, args: Expr[]): void {
         const proc = this.program.procedures.find(p => p.name === name);
         if (!proc) {
             throw new Error(`手続き ${name} が見つかりません`);
         }
 
-        // 引数の値を取得(配列の場合は参照渡し)
+        // 引数の値を取得
         const argValues = args.map(arg => {
-            if (arg.kind === 'var') {
+            if (arg.kind === 'variable') {
                 return this.state.store.get(arg.name);
+            } else if (arg.kind === 'array-access') {
+                const arrayValue = this.state.store.get(arg.name);
+                if (!Array.isArray(arrayValue)) {
+                    throw new Error(`${arg.name} は配列ではありません`);
+                }
+                const index = this.evalExpr(arg.index);
+                return arrayValue[index] || 0;
             } else {
-                throw new Error('配列要素の引数は未実装です');
+                return this.evalExpr(arg);
             }
         });
 
@@ -519,7 +653,15 @@ export class Evaluator {
             if (decl.kind === 'int') {
                 this.state.store.set(decl.name, 0);
             } else if (decl.kind === 'array') {
-                this.state.store.set(decl.name, new Array(decl.size).fill(0));
+                if (decl.initial) {
+                    const arr = new Array(decl.size).fill(0);
+                    for (let i = 0; i < decl.initial.length && i < decl.size; i++) {
+                        arr[i] = decl.initial[i];
+                    }
+                    this.state.store.set(decl.name, arr);
+                } else {
+                    this.state.store.set(decl.name, new Array(decl.size).fill(0));
+                }
             } else if (decl.kind === 'stack') {
                 this.state.store.set(decl.name, []);
             }
@@ -536,11 +678,18 @@ export class Evaluator {
         // 本体を逆実行
         this.evalBlockBackward(proc.body);
 
-        // 引数を書き戻す(配列は参照なので自動的に更新される)
+        // 引数を書き戻す(変数・配列要素のみ)
         proc.params.forEach((param, i) => {
             const val = this.state.store.get(param.name);
-            if (args[i].kind === 'var') {
-                this.state.store.set(args[i].name, val!);
+            const arg = args[i];
+            if (arg.kind === 'variable') {
+                this.state.store.set(arg.name, val!);
+            } else if (arg.kind === 'array-access') {
+                const arrayValue = this.state.store.get(arg.name);
+                if (Array.isArray(arrayValue)) {
+                    const index = this.evalExpr(arg.index);
+                    arrayValue[index] = val as number;
+                }
             }
         });
     }
@@ -695,6 +844,10 @@ export class Evaluator {
             case 'boolean':
                 return expr.value ? 1 : 0;
 
+            case 'nil':
+                // nilは空のスタックを表すが、数値として評価する場合は0
+                return 0;
+
             case 'variable': {
                 const value = this.state.store.get(expr.name);
                 if (value === undefined) {
@@ -721,6 +874,25 @@ export class Evaluator {
                     return value.length;
                 }
                 throw new Error(`${expr.name} は配列ではありません`);
+            }
+
+            case 'empty': {
+                const stack = this.state.store.get(expr.stack);
+                if (!Array.isArray(stack)) {
+                    throw new Error(`${expr.stack} はスタックではありません`);
+                }
+                return stack.length === 0 ? 1 : 0;
+            }
+
+            case 'top': {
+                const stack = this.state.store.get(expr.stack);
+                if (!Array.isArray(stack)) {
+                    throw new Error(`${expr.stack} はスタックではありません`);
+                }
+                if (stack.length === 0) {
+                    throw new Error(`スタック ${expr.stack} が空です`);
+                }
+                return stack[stack.length - 1];
             }
 
             case 'binary':
