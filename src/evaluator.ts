@@ -100,7 +100,11 @@ export class Evaluator {
             if (decl.kind === 'int') {
                 this.state.store.set(decl.name, 0);
             } else if (decl.kind === 'array') {
-                this.state.store.set(decl.name, new Array(decl.size).fill(0));
+                // サイズを評価（数値またはExpr）
+                const arraySize = typeof decl.size === 'number' 
+                    ? decl.size 
+                    : this.evalExpr(decl.size);
+                this.state.store.set(decl.name, new Array(arraySize).fill(0));
             } else if (decl.kind === 'stack') {
                 this.state.store.set(decl.name, []);
             }
@@ -581,14 +585,19 @@ export class Evaluator {
             if (decl.kind === 'int') {
                 this.state.store.set(decl.name, 0);
             } else if (decl.kind === 'array') {
+                // サイズを評価（数値またはExpr）
+                const arraySize = typeof decl.size === 'number' 
+                    ? decl.size 
+                    : this.evalExpr(decl.size);
+                
                 if (decl.initial) {
-                    const arr = new Array(decl.size).fill(0);
-                    for (let i = 0; i < decl.initial.length && i < decl.size; i++) {
+                    const arr = new Array(arraySize).fill(0);
+                    for (let i = 0; i < decl.initial.length && i < arraySize; i++) {
                         arr[i] = decl.initial[i];
                     }
                     this.state.store.set(decl.name, arr);
                 } else {
-                    this.state.store.set(decl.name, new Array(decl.size).fill(0));
+                    this.state.store.set(decl.name, new Array(arraySize).fill(0));
                 }
             } else if (decl.kind === 'stack') {
                 this.state.store.set(decl.name, []);
@@ -653,14 +662,19 @@ export class Evaluator {
             if (decl.kind === 'int') {
                 this.state.store.set(decl.name, 0);
             } else if (decl.kind === 'array') {
+                // サイズを評価（数値またはExpr）
+                const arraySize = typeof decl.size === 'number' 
+                    ? decl.size 
+                    : this.evalExpr(decl.size);
+                
                 if (decl.initial) {
-                    const arr = new Array(decl.size).fill(0);
-                    for (let i = 0; i < decl.initial.length && i < decl.size; i++) {
+                    const arr = new Array(arraySize).fill(0);
+                    for (let i = 0; i < decl.initial.length && i < arraySize; i++) {
                         arr[i] = decl.initial[i];
                     }
                     this.state.store.set(decl.name, arr);
                 } else {
-                    this.state.store.set(decl.name, new Array(decl.size).fill(0));
+                    this.state.store.set(decl.name, new Array(arraySize).fill(0));
                 }
             } else if (decl.kind === 'stack') {
                 this.state.store.set(decl.name, []);
@@ -703,16 +717,21 @@ export class Evaluator {
             if (decl.kind === 'int') {
                 this.state.store.set(decl.name, 0);
             } else if (decl.kind === 'array') {
+                // サイズを評価（数値またはExpr）
+                const arraySize = typeof decl.size === 'number' 
+                    ? decl.size 
+                    : this.evalExpr(decl.size);
+                
                 if (decl.initial) {
                     // 初期化リテラルがある場合
-                    const arr = new Array(decl.size).fill(0);
-                    for (let i = 0; i < decl.initial.length && i < decl.size; i++) {
+                    const arr = new Array(arraySize).fill(0);
+                    for (let i = 0; i < decl.initial.length && i < arraySize; i++) {
                         arr[i] = decl.initial[i];
                     }
                     this.state.store.set(decl.name, arr);
                 } else {
                     // 初期化なしの場合は0埋め
-                    this.state.store.set(decl.name, new Array(decl.size).fill(0));
+                    this.state.store.set(decl.name, new Array(arraySize).fill(0));
                 }
             } else if (decl.kind === 'stack') {
                 this.state.store.set(decl.name, []);
@@ -811,7 +830,11 @@ export class Evaluator {
                     if (decl.kind === 'int') {
                         this.state.store.set(decl.name, 0);
                     } else if (decl.kind === 'array') {
-                        this.state.store.set(decl.name, new Array(decl.size || 0).fill(0));
+                        // サイズを評価（数値またはExpr）
+                        const arraySize = typeof decl.size === 'number' 
+                            ? decl.size 
+                            : this.evalExpr(decl.size);
+                        this.state.store.set(decl.name, new Array(arraySize || 0).fill(0));
                     } else if (decl.kind === 'stack') {
                         this.state.store.set(decl.name, []);
                     }

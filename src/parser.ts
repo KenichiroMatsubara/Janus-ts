@@ -197,22 +197,23 @@ export class Parser {
             const name = this.expect('IDENTIFIER').value;
             // 配列チェック
             if (this.match('PUNCTUATION', '[')) {
-                if (this.check('NUMBER')) {
-                    const size = parseInt(this.expect('NUMBER').value);
-                    this.expect('PUNCTUATION', ']');
-                    
-                    // 配列初期化リテラル = {1, 2, 3, ...}
-                    let initial: number[] | undefined = undefined;
-                    if (this.match('OPERATOR', '=')) {
-                        initial = this.parseArrayInitializer();
-                    }
-                    
-                    return { kind: 'array', name, size, initial };
-                } else if (this.match('PUNCTUATION', ']')) {
+                if (this.check('PUNCTUATION', ']')) {
                     // サイズ未指定の配列(パラメータ用)
+                    this.advance();
                     return { kind: 'array', name, size: 0 };
                 }
-                throw new Error('Expected array size or ]');
+                
+                // サイズ式をパース（数値リテラルまたは任意の式）
+                const sizeExpr = this.parseExpression();
+                this.expect('PUNCTUATION', ']');
+                
+                // 配列初期化リテラル = {1, 2, 3, ...}
+                let initial: number[] | undefined = undefined;
+                if (this.match('OPERATOR', '=')) {
+                    initial = this.parseArrayInitializer();
+                }
+                
+                return { kind: 'array', name, size: sizeExpr, initial };
             }
             return { kind: 'int', name };
         } else if (this.match('KEYWORD', 'stack')) {

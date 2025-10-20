@@ -11,7 +11,7 @@ export type JanusType =
     | { kind: 'int' }
     | { kind: 'bool' }
     | { kind: 'stack' }
-    | { kind: 'array', size: number };
+    | { kind: 'array', size: number | Expr };
 
 /**
  * 二項演算子
@@ -71,7 +71,7 @@ export type Expr =
 export type VarDecl = 
     | { kind: 'int', name: string }
     | { kind: 'stack', name: string }
-    | { kind: 'array', name: string, size: number, initial?: number[] };
+    | { kind: 'array', name: string, size: number | Expr, initial?: number[] };
 
 /**
  * 文 (Statement)
