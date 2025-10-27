@@ -1,0 +1,14 @@
+// 簡単なfromループのテスト
+procedure simple_loop()
+    local int i = 0
+    local int sum = 0
+    from i = 0 loop
+        sum += i
+        i += 1
+    until i = 5
+    delocal int sum = 10
+    delocal int i = 5
+
+procedure main()
+    call simple_loop()
+    uncall simple_loop()

@@ -1,0 +1,14 @@
+procedure test(int n)
+    local int m = 0
+    from m = 0 loop
+        local int x = 0
+        x += m
+        delocal int x = m
+        m += 1
+    until m = n
+    delocal int m = n
+
+procedure main()
+    int x
+    x += 3
+    call test(x)

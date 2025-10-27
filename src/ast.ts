@@ -88,7 +88,7 @@ export type Stmt =
     | { kind: 'uncall', name: string, args: Expr[] }
     | { kind: 'push', value: Lval, stack: string }
     | { kind: 'pop', value: Lval, stack: string }
-    | { kind: 'local', decls: VarDecl[], body: Stmt[], exitDecls: VarDecl[] };
+    | { kind: 'local', decls: VarDecl[], initExprs: (Expr | null)[], body: Stmt[], exitDecls: VarDecl[], exitExprs: (Expr | null)[] };
 
 /**
  * プロシージャのパラメータ定義

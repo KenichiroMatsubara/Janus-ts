@@ -1,0 +1,8 @@
+procedure main()
+    int i
+    int sum
+    from i = 0 loop
+        sum += i
+        i += 1
+    until i = 32
+    show(sum)

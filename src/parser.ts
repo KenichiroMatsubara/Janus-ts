@@ -218,6 +218,10 @@ export class Parser {
             return { kind: 'int', name };
         } else if (this.match('KEYWORD', 'stack')) {
             const name = this.expect('IDENTIFIER').value;
+            // スタックは `= nil` を持つ場合がある（無視する）
+            if (this.match('OPERATOR', '=')) {
+                this.expect('KEYWORD', 'nil');
+            }
             return { kind: 'stack', name };
         }
         throw new Error('Expected variable declaration');
@@ -356,41 +360,36 @@ export class Parser {
         // local 変数宣言
         if (this.match('KEYWORD', 'local')) {
             const decl = this.parseVarDecl();
-            // 初期化式があるか確認
+            
+            // 初期化式
+            let initExpr: Expr | null = null;
             if (this.match('OPERATOR', '=')) {
-                const initExpr = this.parseExpression();
-                // これをdeclsに格納する方法がないので、bodyの先頭に代入文を追加
-                const body: Stmt[] = [];
-                const lval: Lval = decl.kind === 'array' 
-                    ? { kind: 'var', name: decl.name } // 配列全体の代入は未対応
-                    : { kind: 'var', name: decl.name };
-                body.push({ kind: 'assign', lval, op: '+=', expr: initExpr });
-                
-                // 本体の文をパース
-                while (!this.check('KEYWORD', 'delocal') && !this.isAtEnd()) {
-                    body.push(this.parseStatement());
-                }
-                this.expect('KEYWORD', 'delocal');
-                const exitDecl = this.parseVarDecl();
-                
-                // 終了時の値
-                if (this.match('OPERATOR', '=')) {
-                    const exitExpr = this.parseExpression();
-                    const exitLval: Lval = { kind: 'var', name: exitDecl.name };
-                    body.push({ kind: 'assign', lval: exitLval, op: '-=', expr: exitExpr });
-                }
-                
-                return { kind: 'local', decls: [decl], body, exitDecls: [exitDecl] };
-            } else {
-                // 初期化なし
-                const body: Stmt[] = [];
-                while (!this.check('KEYWORD', 'delocal') && !this.isAtEnd()) {
-                    body.push(this.parseStatement());
-                }
-                this.expect('KEYWORD', 'delocal');
-                const exitDecl = this.parseVarDecl();
-                return { kind: 'local', decls: [decl], body, exitDecls: [exitDecl] };
+                initExpr = this.parseExpression();
             }
+            
+            // 本体の文をパース
+            const body: Stmt[] = [];
+            while (!this.check('KEYWORD', 'delocal') && !this.isAtEnd()) {
+                body.push(this.parseStatement());
+            }
+            
+            this.expect('KEYWORD', 'delocal');
+            const exitDecl = this.parseVarDecl();
+            
+            // 終了時の値
+            let exitExpr: Expr | null = null;
+            if (this.match('OPERATOR', '=')) {
+                exitExpr = this.parseExpression();
+            }
+            
+            return { 
+                kind: 'local', 
+                decls: [decl], 
+                initExprs: [initExpr],
+                body, 
+                exitDecls: [exitDecl],
+                exitExprs: [exitExpr]
+            };
         }
 
         // delocal 単独 (localの終了)
