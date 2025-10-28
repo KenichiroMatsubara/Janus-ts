@@ -14,7 +14,7 @@ export type Direction = 'forward' | 'backward';
  * 変数ストア
  * プログラムの状態を保持
  * bigint: 整数変数
- * bigint[]: 配列
+ * bigint[]: 配列またはスタック
  */
 export type Store = Map<string, bigint | bigint[]>;
 
@@ -22,6 +22,12 @@ export type Store = Map<string, bigint | bigint[]>;
  * スコープ: このスコープで定義された変数の値を保持
  */
 export type Scope = Map<string, bigint | bigint[]>;
+
+/**
+ * 変数の型情報
+ * 配列とスタックを区別するために使用
+ */
+export type VarTypeInfo = 'int' | 'array' | 'stack';
 
 /**
  * 実行履歴エントリ
@@ -37,6 +43,7 @@ interface HistoryEntry {
  */
 export class EvaluatorState {
     store: Store;  // グローバル変数用（メイン手続きの変数など）
+    varTypes: Map<string, VarTypeInfo>;  // 変数の型情報（配列とスタックを区別）
     direction: Direction;
     history: HistoryEntry[];
     currentStmtIndex: number;
@@ -44,6 +51,7 @@ export class EvaluatorState {
 
     constructor() {
         this.store = new Map();  // グローバルストア
+        this.varTypes = new Map();  // 型情報
         this.direction = 'forward';
         this.history = [];
         this.currentStmtIndex = 0;
@@ -80,15 +88,21 @@ export class EvaluatorState {
         const entries = Array.from(this.store.entries())
             .map(([key, value]) => {
                 if (Array.isArray(value)) {
-                    // スタックの場合は<...] 形式で表示 (bottom-to-topなので逆順)
-                    // 空の配列は "nil" と表示
-                    if (value.length === 0) {
-                        return `    ${key} = nil`;
+                    const varType = this.varTypes.get(key);
+                    
+                    if (varType === 'stack') {
+                        // スタックの場合は<...] 形式で表示 (bottom-to-topなので逆順)
+                        if (value.length === 0) {
+                            return `    ${key} = nil`;
+                        }
+                        // スタックはbottom-to-topで表示するため逆順にする
+                        const displayValues = [...value].reverse().map(v => String(v));
+                        return `    ${key} = <${displayValues.join(', ')}]`;
+                    } else {
+                        // 配列の場合は{...} 形式で表示
+                        const displayValues = value.map(v => String(v));
+                        return `    ${key}[${value.length}] = {${displayValues.join(', ')}}`;
                     }
-                    // スタックはbottom-to-topで表示するため逆順にする
-                    // BigIntはtoString()で末尾のnが付くので除去
-                    const displayValues = [...value].reverse().map(v => String(v));
-                    return `    ${key} = <${displayValues.join(', ')}]`;
                 }
                 // BigIntはtoString()で末尾のnが付くので除去
                 return `    ${key} = ${String(value)}`;
@@ -144,6 +158,14 @@ export class Evaluator {
     }
 
     /**
+     * 変数の型を取得（宣言情報から判別）
+     */
+    private getVarType(name: string): VarTypeInfo | undefined {
+        // グローバル変数の型情報を返す
+        return this.state.varTypes.get(name);
+    }
+
+    /**
      * 変数を削除
      */
     private deleteVar(name: string): void {
@@ -167,14 +189,17 @@ export class Evaluator {
         for (const decl of this.program.main.localVars) {
             if (decl.kind === 'int') {
                 this.state.store.set(decl.name, 0n);
+                this.state.varTypes.set(decl.name, 'int');
             } else if (decl.kind === 'array') {
                 // サイズを評価（数値またはExpr）
                 const arraySize = typeof decl.size === 'bigint' 
                     ? decl.size 
                     : this.evalExpr(decl.size);
                 this.state.store.set(decl.name, new Array(Number(arraySize)).fill(0n));
+                this.state.varTypes.set(decl.name, 'array');
             } else if (decl.kind === 'stack') {
                 this.state.store.set(decl.name, []);
+                this.state.varTypes.set(decl.name, 'stack');
             }
         }
         
@@ -924,17 +949,23 @@ export class Evaluator {
             // 式を評価して値を取得
             if (expr.kind === 'variable') {
                 const value = this.getVar(expr.name);
+                const varType = this.getVarType(expr.name);
+                
                 if (value === undefined) {
                     values.push(`${expr.name} = undefined`);
                 } else if (Array.isArray(value)) {
-                    // スタックの場合は<...] 形式で表示 (bottom-to-topなので逆順)
-                    if (value.length === 0) {
-                        values.push(`${expr.name} = nil`);
+                    if (varType === 'stack') {
+                        // スタックの場合は<...] 形式で表示 (bottom-to-topなので逆順)
+                        if (value.length === 0) {
+                            values.push(`${expr.name} = nil`);
+                        } else {
+                            const displayValues = [...value].reverse().map(v => String(v));
+                            values.push(`${expr.name} = <${displayValues.join(', ')}]`);
+                        }
                     } else {
-                        // スタックはbottom-to-topで表示するため逆順にする
-                        // BigIntはString()で末尾のnが付かない文字列に変換
-                        const displayValues = [...value].reverse().map(v => String(v));
-                        values.push(`${expr.name} = <${displayValues.join(', ')}]`);
+                        // 配列の場合は{...} 形式で表示
+                        const displayValues = value.map(v => String(v));
+                        values.push(`${expr.name} = {${displayValues.join(', ')}}`);
                     }
                 } else {
                     // BigIntはString()で末尾のnが付かない文字列に変換
