@@ -254,15 +254,17 @@ export class Parser {
             return { kind: 'skip' };
         }
 
+        // show文 - デバッグ用出力
         if (this.match('KEYWORD', 'show')) {
             this.expect('PUNCTUATION', '(');
-            let depth = 1;
-            while (depth > 0 && !this.isAtEnd()) {
-                if (this.current().value === '(') depth++;
-                if (this.current().value === ')') depth--;
-                this.advance();
+            const exprs: Expr[] = [];
+            if (!this.check('PUNCTUATION', ')')) {
+                do {
+                    exprs.push(this.parseExpression());
+                } while (this.match('PUNCTUATION', ','));
             }
-            return { kind: 'skip' };
+            this.expect('PUNCTUATION', ')');
+            return { kind: 'show', exprs };
         }
 
         // if文
