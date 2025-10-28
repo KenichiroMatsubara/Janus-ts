@@ -54,7 +54,7 @@ export type Lval =
  * 式 (Expression)
  */
 export type Expr = 
-    | { kind: 'number', value: number }
+    | { kind: 'number', value: bigint }
     | { kind: 'boolean', value: boolean }
     | { kind: 'variable', name: string }
     | { kind: 'binary', op: BinaryOp, left: Expr, right: Expr }
@@ -71,7 +71,7 @@ export type Expr =
 export type VarDecl = 
     | { kind: 'int', name: string }
     | { kind: 'stack', name: string }
-    | { kind: 'array', name: string, size: number | Expr, initial?: number[] };
+    | { kind: 'array', name: string, size: bigint | Expr, initial?: bigint[] };
 
 /**
  * 文 (Statement)

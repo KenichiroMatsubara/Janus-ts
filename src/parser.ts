@@ -208,7 +208,7 @@ export class Parser {
                 this.expect('PUNCTUATION', ']');
                 
                 // 配列初期化リテラル = {1, 2, 3, ...}
-                let initial: number[] | undefined = undefined;
+                let initial: bigint[] | undefined = undefined;
                 if (this.match('OPERATOR', '=')) {
                     initial = this.parseArrayInitializer();
                 }
@@ -227,19 +227,19 @@ export class Parser {
         throw new Error('Expected variable declaration');
     }
 
-    private parseArrayInitializer(): number[] {
+    private parseArrayInitializer(): bigint[] {
         this.expect('PUNCTUATION', '{');
-        const values: number[] = [];
+        const values: bigint[] = [];
         
         if (!this.check('PUNCTUATION', '}')) {
             do {
                 // 各要素は数値リテラルまたは負数
-                let value = 0;
+                let value = 0n;
                 if (this.match('OPERATOR', '-')) {
-                    const num = parseInt(this.expect('NUMBER').value);
+                    const num = BigInt(this.expect('NUMBER').value);
                     value = -num;
                 } else {
-                    value = parseInt(this.expect('NUMBER').value);
+                    value = BigInt(this.expect('NUMBER').value);
                 }
                 values.push(value);
             } while (this.match('PUNCTUATION', ','));
@@ -603,7 +603,7 @@ export class Parser {
 
     private parsePrimary(): Expr {
         if (this.check('NUMBER')) {
-            const value = parseInt(this.advance().value);
+            const value = BigInt(this.advance().value);
             return { kind: 'number', value };
         }
 

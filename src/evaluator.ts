@@ -13,15 +13,15 @@ export type Direction = 'forward' | 'backward';
 /**
  * 変数ストア
  * プログラムの状態を保持
- * number: 整数変数
- * number[]: 配列
+ * bigint: 整数変数
+ * bigint[]: 配列
  */
-export type Store = Map<string, number | number[]>;
+export type Store = Map<string, bigint | bigint[]>;
 
 /**
  * スコープ: このスコープで定義された変数の値を保持
  */
-export type Scope = Map<string, number | number[]>;
+export type Scope = Map<string, bigint | bigint[]>;
 
 /**
  * 実行履歴エントリ
@@ -110,19 +110,9 @@ export class Evaluator {
     }
 
     /**
-     * 数値を32ビット符号付き整数に変換
-     * JavaScriptのビット演算との互換性を保つ
-     */
-    private to32BitSigned(n: number): number {
-        // JavaScriptのビット演算は32ビット符号付き整数として動作
-        // | 0 を使うと32ビット符号付き整数に変換される
-        return n | 0;
-    }
-
-    /**
      * 変数を検索（スコープスタックを内側から外側へ検索、最後にグローバルストア）
      */
-    private getVar(name: string): number | number[] | undefined {
+    private getVar(name: string): bigint | bigint[] | undefined {
         // スコープスタックを内側から外側へ検索
         for (let i = this.state.scopeStack.length - 1; i >= 0; i--) {
             const scope = this.state.scopeStack[i];
@@ -137,7 +127,7 @@ export class Evaluator {
     /**
      * 変数を設定（最も内側のスコープまたはグローバルストア）
      */
-    private setVar(name: string, value: number | number[]): void {
+    private setVar(name: string, value: bigint | bigint[]): void {
         // スコープスタックを内側から外側へ検索して、既存の変数を更新
         for (let i = this.state.scopeStack.length - 1; i >= 0; i--) {
             const scope = this.state.scopeStack[i];
@@ -1087,17 +1077,17 @@ export class Evaluator {
     /**
      * 式を評価
      */
-    private evalExpr(expr: Expr): number {
+    private evalExpr(expr: Expr): bigint {
         switch (expr.kind) {
             case 'number':
                 return expr.value;
 
             case 'boolean':
-                return expr.value ? 1 : 0;
+                return expr.value ? 1n : 0n;
 
             case 'nil':
                 // nilは空のスタックを表すが、数値として評価する場合は0
-                return 0;
+                return 0n;
 
             case 'variable': {
                 const value = this.getVar(expr.name);
@@ -1115,14 +1105,14 @@ export class Evaluator {
                 if (!Array.isArray(arrayValue)) {
                     throw new Error(`${expr.name} は配列ではありません`);
                 }
-                const index = this.evalExpr(expr.index);
-                return arrayValue[index] || 0;
+                const index = Number(this.evalExpr(expr.index));
+                return arrayValue[index] || 0n;
             }
 
             case 'size': {
                 const value = this.getVar(expr.name);
                 if (Array.isArray(value)) {
-                    return value.length;
+                    return BigInt(value.length);
                 }
                 throw new Error(`${expr.name} は配列ではありません`);
             }
@@ -1132,7 +1122,7 @@ export class Evaluator {
                 if (!Array.isArray(stack)) {
                     throw new Error(`${expr.stack} はスタックではありません`);
                 }
-                return stack.length === 0 ? 1 : 0;
+                return stack.length === 0 ? 1n : 0n;
             }
 
             case 'top': {
@@ -1142,7 +1132,7 @@ export class Evaluator {
                 }
                 if (stack.length === 0) {
                     // 空のスタックの場合は0を返す（nilの代わり）
-                    return 0;
+                    return 0n;
                 }
                 return stack[stack.length - 1];
             }
@@ -1154,9 +1144,9 @@ export class Evaluator {
                 const val = this.evalExpr(expr.expr);
                 switch (expr.op) {
                     case 'not':
-                        return val === 0 ? 1 : 0;  // 論理否定: 0→1, それ以外→0
+                        return val === 0n ? 1n : 0n;  // 論理否定: 0→1, それ以外→0
                     case 'neg':
-                        return this.to32BitSigned(-val);  // 算術否定
+                        return -val;  // 算術否定
                     default:
                         throw new Error(`未知の単項演算子: ${(expr as any).op}`);
                 }
@@ -1170,24 +1160,23 @@ export class Evaluator {
     /**
      * 二項演算を評価
      */
-    private evalBinaryOp(op: BinaryOp, left: Expr, right: Expr): number {
+    private evalBinaryOp(op: BinaryOp, left: Expr, right: Expr): bigint {
         const leftVal = this.evalExpr(left);
         const rightVal = this.evalExpr(right);
 
         switch (op) {
-            case 'add': return this.to32BitSigned(leftVal + rightVal);
-            case 'sub': return this.to32BitSigned(leftVal - rightVal);
-            case 'mul': return this.to32BitSigned(leftVal * rightVal);
-            case 'div': return this.to32BitSigned(Math.floor(leftVal / rightVal));
-            case 'mod': return this.to32BitSigned(leftVal % rightVal);
-            // べき乗は32ビット変換しない（中間計算で大きな値が必要な場合がある）
-            case 'pow': return Math.pow(leftVal, rightVal);
-            case 'eq': return leftVal === rightVal ? 1 : 0;
-            case 'neq': return leftVal !== rightVal ? 1 : 0;
-            case 'lt': return leftVal < rightVal ? 1 : 0;
-            case 'gt': return leftVal > rightVal ? 1 : 0;
-            case 'le': return leftVal <= rightVal ? 1 : 0;
-            case 'ge': return leftVal >= rightVal ? 1 : 0;
+            case 'add': return leftVal + rightVal;
+            case 'sub': return leftVal - rightVal;
+            case 'mul': return leftVal * rightVal;
+            case 'div': return leftVal / rightVal;  // BigIntの除算は整数除算
+            case 'mod': return leftVal % rightVal;
+            case 'pow': return leftVal ** rightVal;  // BigIntのべき乗
+            case 'eq': return leftVal === rightVal ? 1n : 0n;
+            case 'neq': return leftVal !== rightVal ? 1n : 0n;
+            case 'lt': return leftVal < rightVal ? 1n : 0n;
+            case 'gt': return leftVal > rightVal ? 1n : 0n;
+            case 'le': return leftVal <= rightVal ? 1n : 0n;
+            case 'ge': return leftVal >= rightVal ? 1n : 0n;
             // ビット演算（既に32ビット整数として扱われる）
             case 'bitand': return this.to32BitSigned(leftVal & rightVal);
             case 'bitor': return this.to32BitSigned(leftVal | rightVal);
