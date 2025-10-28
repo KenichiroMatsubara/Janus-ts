@@ -86,9 +86,12 @@ export class EvaluatorState {
                         return `    ${key} = nil`;
                     }
                     // スタックはbottom-to-topで表示するため逆順にする
-                    return `    ${key} = <${[...value].reverse().join(', ')}]`;
+                    // BigIntはtoString()で末尾のnが付くので除去
+                    const displayValues = [...value].reverse().map(v => String(v));
+                    return `    ${key} = <${displayValues.join(', ')}]`;
                 }
-                return `    ${key} = ${value}`;
+                // BigIntはtoString()で末尾のnが付くので除去
+                return `    ${key} = ${String(value)}`;
             })
             .join('\n');
         return entries || '    (空)';
@@ -163,13 +166,13 @@ export class Evaluator {
         // mainのローカル変数を初期化
         for (const decl of this.program.main.localVars) {
             if (decl.kind === 'int') {
-                this.state.store.set(decl.name, 0);
+                this.state.store.set(decl.name, 0n);
             } else if (decl.kind === 'array') {
                 // サイズを評価（数値またはExpr）
-                const arraySize = typeof decl.size === 'number' 
+                const arraySize = typeof decl.size === 'bigint' 
                     ? decl.size 
                     : this.evalExpr(decl.size);
-                this.state.store.set(decl.name, new Array(arraySize).fill(0));
+                this.state.store.set(decl.name, new Array(Number(arraySize)).fill(0n));
             } else if (decl.kind === 'stack') {
                 this.state.store.set(decl.name, []);
             }
@@ -265,19 +268,19 @@ export class Evaluator {
                 throw new Error(`${varName} は整数変数ではありません（配列またはスタック）`);
             }
             
-            const current = currentValue as number || 0;
-            let newValue: number;
+            const current = currentValue as bigint || 0n;
+            let newValue: bigint;
 
             if (this.state.direction === 'forward') {
                 switch (op) {
                     case '+=':
-                        newValue = this.to32BitSigned(current + exprValue);
+                        newValue = current + exprValue;
                         break;
                     case '-=':
-                        newValue = this.to32BitSigned(current - exprValue);
+                        newValue = current - exprValue;
                         break;
                     case '^=':
-                        newValue = this.to32BitSigned(current ^ exprValue);
+                        newValue = current ^ exprValue;
                         break;
                     default:
                         throw new Error(`未知の演算子: ${op}`);
@@ -286,13 +289,13 @@ export class Evaluator {
                 // 逆方向実行
                 switch (op) {
                     case '+=':
-                        newValue = this.to32BitSigned(current - exprValue);
+                        newValue = current - exprValue;
                         break;
                     case '-=':
-                        newValue = this.to32BitSigned(current + exprValue);
+                        newValue = current + exprValue;
                         break;
                     case '^=':
-                        newValue = this.to32BitSigned(current ^ exprValue);
+                        newValue = current ^ exprValue;
                         break;
                     default:
                         throw new Error(`未知の演算子: ${op}`);
@@ -310,19 +313,19 @@ export class Evaluator {
                 throw new Error(`${arrayName} は配列ではありません`);
             }
             
-            const current = arrayValue[index] || 0;
-            let newValue: number;
+            const current = arrayValue[Number(index)] || 0n;
+            let newValue: bigint;
 
             if (this.state.direction === 'forward') {
                 switch (op) {
                     case '+=':
-                        newValue = this.to32BitSigned(current + exprValue);
+                        newValue = current + exprValue;
                         break;
                     case '-=':
-                        newValue = this.to32BitSigned(current - exprValue);
+                        newValue = current - exprValue;
                         break;
                     case '^=':
-                        newValue = this.to32BitSigned(current ^ exprValue);
+                        newValue = current ^ exprValue;
                         break;
                     default:
                         throw new Error(`未知の演算子: ${op}`);
@@ -331,20 +334,20 @@ export class Evaluator {
                 // 逆方向実行
                 switch (op) {
                     case '+=':
-                        newValue = this.to32BitSigned(current - exprValue);
+                        newValue = current - exprValue;
                         break;
                     case '-=':
-                        newValue = this.to32BitSigned(current + exprValue);
+                        newValue = current + exprValue;
                         break;
                     case '^=':
-                        newValue = this.to32BitSigned(current ^ exprValue);
+                        newValue = current ^ exprValue;
                         break;
                     default:
                         throw new Error(`未知の演算子: ${op}`);
                 }
             }
 
-            arrayValue[index] = newValue;
+            arrayValue[Number(index)] = newValue;
         }
     }
 
@@ -364,13 +367,13 @@ export class Evaluator {
         if (this.state.direction === 'forward') {
             const entryCondition = this.evalExpr(stmt.entryTest);
             
-            if (entryCondition !== 0) {
+            if (entryCondition !== 0n) {
                 // E1が真: thenブランチを実行
                 this.evalBlock(stmt.thenBlock);
                 
                 // thenブランチの後、E2も真でなければならない
                 const exitCond = this.evalExpr(stmt.exitTest);
-                if (exitCond === 0) {
+                if (exitCond === 0n) {
                     throw new Error(`if文の出口条件が失敗: thenブランチの後、出口条件が偽です`);
                 }
             } else {
@@ -379,7 +382,7 @@ export class Evaluator {
                 
                 // elseブランチの後、E2も偽でなければならない
                 const exitCond = this.evalExpr(stmt.exitTest);
-                if (exitCond !== 0) {
+                if (exitCond !== 0n) {
                     throw new Error(`if文の出口条件が失敗: elseブランチの後、出口条件が真です`);
                 }
             }
@@ -387,13 +390,13 @@ export class Evaluator {
             // 逆方向実行: E2を見てどちらのブランチを通ったか判定
             const exitCondition = this.evalExpr(stmt.exitTest);
             
-            if (exitCondition !== 0) {
+            if (exitCondition !== 0n) {
                 // E2が真: thenブランチを逆実行
                 this.evalBlockBackward(stmt.thenBlock);
                 
                 // 逆実行後、E1も真でなければならない
                 const entryCond = this.evalExpr(stmt.entryTest);
-                if (entryCond === 0) {
+                if (entryCond === 0n) {
                     throw new Error(`if文の逆実行: thenブランチの逆実行後、入口条件が偽です`);
                 }
             } else {
@@ -402,7 +405,7 @@ export class Evaluator {
                 
                 // 逆実行後、E1も偽でなければならない
                 const entryCond = this.evalExpr(stmt.entryTest);
-                if (entryCond !== 0) {
+                if (entryCond !== 0n) {
                     throw new Error(`if文の逆実行: elseブランチの逆実行後、入口条件が真です`);
                 }
             }
@@ -420,7 +423,7 @@ export class Evaluator {
         if (this.state.direction === 'forward') {
             // エントリ条件のアサーション
             const entryCond = this.evalExpr(stmt.entryTest);
-            if (entryCond === 0) {
+            if (entryCond === 0n) {
                 throw new Error('from文のエントリ条件が失敗しました');
             }
 
@@ -431,7 +434,7 @@ export class Evaluator {
             let exitCond = this.evalExpr(stmt.exitTest);
             
             // exitCondが偽の間、loopブロック→doブロックを繰り返す
-            while (exitCond === 0) {
+            while (exitCond === 0n) {
                 this.evalBlock(stmt.loopBlock);
                 this.evalBlock(stmt.doBlock);
                 exitCond = this.evalExpr(stmt.exitTest);
@@ -440,7 +443,7 @@ export class Evaluator {
             // 逆方向実行: from e2 do s1^-1 loop s2^-1 until e1
             // 出口条件のアサーション（e2）
             const exitCond = this.evalExpr(stmt.exitTest);
-            if (exitCond === 0) {
+            if (exitCond === 0n) {
                 throw new Error('from文の逆実行: 出口条件が失敗しました');
             }
 
@@ -451,7 +454,7 @@ export class Evaluator {
             let entryCond = this.evalExpr(stmt.entryTest);
             
             // e1が偽の間、loopブロック逆実行→doブロック逆実行を繰り返す
-            while (entryCond === 0) {
+            while (entryCond === 0n) {
                 this.evalBlockBackward(stmt.loopBlock);  // s2^-1
                 this.evalBlockBackward(stmt.doBlock);     // s1^-1
                 entryCond = this.evalExpr(stmt.entryTest);
@@ -473,16 +476,16 @@ export class Evaluator {
             this.setVar(stmt.varName, startVal);
 
             // stepが正なら i <= end, stepが負なら i >= end
-            if (stepVal > 0) {
-                while ((this.getVar(stmt.varName) as number) <= endVal) {
+            if (stepVal > 0n) {
+                while ((this.getVar(stmt.varName) as bigint) <= endVal) {
                     this.evalBlock(stmt.body);
-                    const currentVal = this.getVar(stmt.varName) as number;
+                    const currentVal = this.getVar(stmt.varName) as bigint;
                     this.setVar(stmt.varName, currentVal + stepVal);
                 }
-            } else if (stepVal < 0) {
-                while ((this.getVar(stmt.varName) as number) >= endVal) {
+            } else if (stepVal < 0n) {
+                while ((this.getVar(stmt.varName) as bigint) >= endVal) {
                     this.evalBlock(stmt.body);
-                    const currentVal = this.getVar(stmt.varName) as number;
+                    const currentVal = this.getVar(stmt.varName) as bigint;
                     this.setVar(stmt.varName, currentVal + stepVal);
                 }
             } else {
@@ -495,15 +498,15 @@ export class Evaluator {
             // 逆方向実行
             this.setVar(stmt.varName, endVal);
 
-            if (stepVal > 0) {
-                while ((this.getVar(stmt.varName) as number) >= startVal) {
-                    const currentVal = this.getVar(stmt.varName) as number;
+            if (stepVal > 0n) {
+                while ((this.getVar(stmt.varName) as bigint) >= startVal) {
+                    const currentVal = this.getVar(stmt.varName) as bigint;
                     this.setVar(stmt.varName, currentVal - stepVal);
                     this.evalBlockBackward(stmt.body);
                 }
-            } else if (stepVal < 0) {
-                while ((this.getVar(stmt.varName) as number) <= startVal) {
-                    const currentVal = this.getVar(stmt.varName) as number;
+            } else if (stepVal < 0n) {
+                while ((this.getVar(stmt.varName) as bigint) <= startVal) {
+                    const currentVal = this.getVar(stmt.varName) as bigint;
                     this.setVar(stmt.varName, currentVal - stepVal);
                     this.evalBlockBackward(stmt.body);
                 }
@@ -520,31 +523,31 @@ export class Evaluator {
      */
     private evalSwap(lval1: Lval, lval2: Lval): void {
         // 値を取得
-        let val1: number | number[];
-        let val2: number | number[];
+        let val1: bigint | bigint[];
+        let val2: bigint | bigint[];
 
         if (lval1.kind === 'var') {
-            val1 = this.getVar(lval1.name) || 0;
+            val1 = this.getVar(lval1.name) || 0n;
         } else if (lval1.kind === 'array') {
             const arrayValue = this.getVar(lval1.name);
             if (!Array.isArray(arrayValue)) {
                 throw new Error(`${lval1.name} は配列ではありません`);
             }
             const index = this.evalExpr(lval1.index);
-            val1 = arrayValue[index] || 0;
+            val1 = arrayValue[Number(index)] || 0n;
         } else {
             throw new Error('Unexpected lval kind in swap');
         }
 
         if (lval2.kind === 'var') {
-            val2 = this.getVar(lval2.name) || 0;
+            val2 = this.getVar(lval2.name) || 0n;
         } else if (lval2.kind === 'array') {
             const arrayValue = this.getVar(lval2.name);
             if (!Array.isArray(arrayValue)) {
                 throw new Error(`${lval2.name} は配列ではありません`);
             }
             const index = this.evalExpr(lval2.index);
-            val2 = arrayValue[index] || 0;
+            val2 = arrayValue[Number(index)] || 0n;
         } else {
             throw new Error('Unexpected lval kind in swap');
         }
@@ -556,7 +559,7 @@ export class Evaluator {
             const arrayValue = this.getVar(lval1.name);
             if (Array.isArray(arrayValue)) {
                 const index = this.evalExpr(lval1.index);
-                arrayValue[index] = val2 as number;
+                arrayValue[Number(index)] = val2 as bigint;
             }
         }
 
@@ -566,7 +569,7 @@ export class Evaluator {
             const arrayValue = this.getVar(lval2.name);
             if (Array.isArray(arrayValue)) {
                 const index = this.evalExpr(lval2.index);
-                arrayValue[index] = val1 as number;
+                arrayValue[Number(index)] = val1 as bigint;
             }
         }
     }
@@ -581,20 +584,20 @@ export class Evaluator {
             throw new Error(`${stackName} はスタックではありません`);
         }
         
-        let val: number;
+        let val: bigint;
         if (value.kind === 'var') {
-            val = this.getVar(value.name) as number;
+            val = this.getVar(value.name) as bigint;
             // 変数から値を減算（可逆性のため）
-            this.setVar(value.name, 0);
+            this.setVar(value.name, 0n);
         } else {
             const arrayValue = this.getVar(value.name);
             if (!Array.isArray(arrayValue)) {
                 throw new Error(`${value.name} は配列ではありません`);
             }
             const index = this.evalExpr(value.index);
-            val = arrayValue[index] || 0;
+            val = arrayValue[Number(index)] || 0n;
             // 配列要素を0にリセット
-            arrayValue[index] = 0;
+            arrayValue[Number(index)] = 0n;
         }
         
         stack.push(val);
@@ -620,7 +623,7 @@ export class Evaluator {
         
         if (value.kind === 'var') {
             // 変数に値を加算（可逆性のため）
-            const current = this.getVar(value.name) as number || 0;
+            const current = this.getVar(value.name) as bigint || 0n;
             this.setVar(value.name, current + val);
         } else {
             const arrayValue = this.getVar(value.name);
@@ -628,8 +631,8 @@ export class Evaluator {
                 throw new Error(`${value.name} は配列ではありません`);
             }
             const index = this.evalExpr(value.index);
-            const current = arrayValue[index] || 0;
-            arrayValue[index] = current + val;
+            const current = arrayValue[Number(index)] || 0n;
+            arrayValue[Number(index)] = current + val;
         }
     }
 
@@ -653,7 +656,7 @@ export class Evaluator {
                     throw new Error(`${arg.name} は配列ではありません`);
                 }
                 const index = this.evalExpr(arg.index);
-                return arrayValue[index] || 0;
+                return arrayValue[Number(index)] || 0n;
             } else {
                 // 数値リテラルやその他の式は評価した値を渡す
                 return this.evalExpr(arg);
@@ -662,27 +665,27 @@ export class Evaluator {
 
         // 引数をローカル変数として設定(配列は参照)
         // 新しいスコープをプッシュ
-        const newScope = new Map<string, number | number[]>();
+        const newScope = new Map<string, bigint | bigint[]>();
         this.state.scopeStack.push(newScope);
 
         // ローカル変数を初期化（スコープに設定）
         proc.localVars.forEach(decl => {
             if (decl.kind === 'int') {
-                newScope.set(decl.name, 0);
+                newScope.set(decl.name, 0n);
             } else if (decl.kind === 'array') {
                 // サイズを評価（数値またはExpr）
-                const arraySize = typeof decl.size === 'number' 
+                const arraySize = typeof decl.size === 'bigint' 
                     ? decl.size 
                     : this.evalExpr(decl.size);
                 
                 if (decl.initial) {
-                    const arr = new Array(arraySize).fill(0);
-                    for (let i = 0; i < decl.initial.length && i < arraySize; i++) {
+                    const arr = new Array(Number(arraySize)).fill(0n);
+                    for (let i = 0; i < decl.initial.length && i < Number(arraySize); i++) {
                         arr[i] = decl.initial[i];
                     }
                     newScope.set(decl.name, arr);
                 } else {
-                    newScope.set(decl.name, new Array(arraySize).fill(0));
+                    newScope.set(decl.name, new Array(Number(arraySize)).fill(0n));
                 }
             } else if (decl.kind === 'stack') {
                 newScope.set(decl.name, []);
@@ -690,7 +693,7 @@ export class Evaluator {
         });
         
         // 既存のパラメータ値を保存（再帰呼び出しのため）
-        const savedParams = new Map<string, number | number[]>();
+        const savedParams = new Map<string, bigint | bigint[]>();
         proc.params.forEach(param => {
             const existing = this.getVar(param.name);
             if (existing !== undefined) {
@@ -709,7 +712,7 @@ export class Evaluator {
         this.evalBlock(proc.body);
 
         // パラメータの最終値を保存（書き戻し用）
-        const paramFinalValues = new Map<string, number | number[]>();
+        const paramFinalValues = new Map<string, bigint | bigint[]>();
         proc.params.forEach((param, i) => {
             const val = this.getVar(param.name);
             if (val !== undefined) {
@@ -737,7 +740,7 @@ export class Evaluator {
                 const arrayValue = this.getVar(arg.name);
                 if (Array.isArray(arrayValue)) {
                     const index = this.evalExpr(arg.index);
-                    arrayValue[index] = val as number;
+                    arrayValue[Number(index)] = val as bigint;
                 }
             }
             // それ以外（数値リテラル等）は書き戻さない
@@ -765,33 +768,33 @@ export class Evaluator {
                     throw new Error(`${arg.name} は配列ではありません`);
                 }
                 const index = this.evalExpr(arg.index);
-                return arrayValue[index] || 0;
+                return arrayValue[Number(index)] || 0n;
             } else {
                 return this.evalExpr(arg);
             }
         });
 
         // 新しいスコープをプッシュ
-        const newScope = new Map<string, number | number[]>();
+        const newScope = new Map<string, bigint | bigint[]>();
         this.state.scopeStack.push(newScope);
 
         // ローカル変数を初期化（callと同じ）
         proc.localVars.forEach(decl => {
             if (decl.kind === 'int') {
-                newScope.set(decl.name, 0);
+                newScope.set(decl.name, 0n);
             } else if (decl.kind === 'array') {
-                const arraySize = typeof decl.size === 'number' 
+                const arraySize = typeof decl.size === 'bigint' 
                     ? decl.size 
                     : this.evalExpr(decl.size);
                 
                 if (decl.initial) {
-                    const arr = new Array(arraySize).fill(0);
-                    for (let i = 0; i < decl.initial.length && i < arraySize; i++) {
+                    const arr = new Array(Number(arraySize)).fill(0n);
+                    for (let i = 0; i < decl.initial.length && i < Number(arraySize); i++) {
                         arr[i] = decl.initial[i];
                     }
                     newScope.set(decl.name, arr);
                 } else {
-                    newScope.set(decl.name, new Array(arraySize).fill(0));
+                    newScope.set(decl.name, new Array(Number(arraySize)).fill(0n));
                 }
             } else if (decl.kind === 'stack') {
                 newScope.set(decl.name, []);
@@ -800,7 +803,7 @@ export class Evaluator {
 
         // 引数をローカル変数として設定(配列は参照)
         // 既存のパラメータ値を保存（再帰呼び出しのため）
-        const savedParams = new Map<string, number | number[]>();
+        const savedParams = new Map<string, bigint | bigint[]>();
         proc.params.forEach(param => {
             const existing = this.getVar(param.name);
             if (existing !== undefined) {
@@ -819,7 +822,7 @@ export class Evaluator {
         this.evalBlockBackward(proc.body);
 
         // パラメータの最終値を保存（書き戻し用）
-        const paramFinalValues = new Map<string, number | number[]>();
+        const paramFinalValues = new Map<string, bigint | bigint[]>();
         proc.params.forEach((param, i) => {
             const val = this.getVar(param.name);
             if (val !== undefined) {
@@ -847,7 +850,7 @@ export class Evaluator {
                 const arrayValue = this.getVar(arg.name);
                 if (Array.isArray(arrayValue)) {
                     const index = this.evalExpr(arg.index);
-                    arrayValue[index] = val as number;
+                    arrayValue[Number(index)] = val as bigint;
                 }
             }
         });
@@ -860,31 +863,31 @@ export class Evaluator {
      */
     private evalLocal(stmt: Stmt & { kind: 'local' }): void {
         // 新しいスコープをプッシュ
-        const newScope = new Map<string, number | number[]>();
+        const newScope = new Map<string, bigint | bigint[]>();
         this.state.scopeStack.push(newScope);
         
         // ローカル変数を初期化
         stmt.decls.forEach((decl, i) => {
             if (decl.kind === 'int') {
                 // 初期値があれば使用、なければ0
-                const initValue = stmt.initExprs[i] ? this.evalExpr(stmt.initExprs[i]!) : 0;
+                const initValue = stmt.initExprs[i] ? this.evalExpr(stmt.initExprs[i]!) : 0n;
                 newScope.set(decl.name, initValue);  // スコープに設定
             } else if (decl.kind === 'array') {
                 // サイズを評価（数値またはExpr）
-                const arraySize = typeof decl.size === 'number' 
+                const arraySize = typeof decl.size === 'bigint' 
                     ? decl.size 
                     : this.evalExpr(decl.size);
                 
                 if (decl.initial) {
                     // 初期化リテラルがある場合
-                    const arr = new Array(arraySize).fill(0);
-                    for (let j = 0; j < decl.initial.length && j < arraySize; j++) {
+                    const arr = new Array(Number(arraySize)).fill(0n);
+                    for (let j = 0; j < decl.initial.length && j < Number(arraySize); j++) {
                         arr[j] = decl.initial[j];
                     }
                     newScope.set(decl.name, arr);  // スコープに設定
                 } else {
                     // 初期化なしの場合は0埋め
-                    newScope.set(decl.name, new Array(arraySize).fill(0));
+                    newScope.set(decl.name, new Array(Number(arraySize)).fill(0n));
                 }
             } else if (decl.kind === 'stack') {
                 newScope.set(decl.name, []);  // スコープに設定
@@ -900,8 +903,8 @@ export class Evaluator {
             if (stmt.exitExprs[i] !== null) {
                 const expectedValue = this.evalExpr(stmt.exitExprs[i]!);
                 const actualValue = this.getVar(decl.name);
-                if (typeof actualValue === 'number' && actualValue !== expectedValue) {
-                    // 32ビット整数オーバーフローの可能性があるため、警告のみ
+                if (typeof actualValue === 'bigint' && actualValue !== expectedValue) {
+                    // 任意精度整数でもアサーション失敗時は警告
                     console.warn(`警告: delocal ${decl.name} = ${expectedValue}のアサーション失敗: 実際の値は ${actualValue}`);
                 }
             }
@@ -929,15 +932,19 @@ export class Evaluator {
                         values.push(`${expr.name} = nil`);
                     } else {
                         // スタックはbottom-to-topで表示するため逆順にする
-                        values.push(`${expr.name} = <${[...value].reverse().join(', ')}]`);
+                        // BigIntはString()で末尾のnが付かない文字列に変換
+                        const displayValues = [...value].reverse().map(v => String(v));
+                        values.push(`${expr.name} = <${displayValues.join(', ')}]`);
                     }
                 } else {
-                    values.push(`${expr.name} = ${value}`);
+                    // BigIntはString()で末尾のnが付かない文字列に変換
+                    values.push(`${expr.name} = ${String(value)}`);
                 }
             } else {
                 // 式の場合は評価した値を表示
                 const value = this.evalExpr(expr);
-                values.push(`${value}`);
+                // BigIntはString()で末尾のnが付かない文字列に変換
+                values.push(`${String(value)}`);
             }
         }
         
@@ -1025,7 +1032,7 @@ export class Evaluator {
                 // 5. declsの変数を削除
                 
                 // exitExprsを評価（変数削除前）
-                const exitValues = stmt.exitExprs.map(expr => expr ? this.evalExpr(expr) : 0);
+                const exitValues = stmt.exitExprs.map(expr => expr ? this.evalExpr(expr) : 0n);
                 
                 // 既存の変数を削除
                 stmt.exitDecls.forEach(decl => {
@@ -1037,10 +1044,10 @@ export class Evaluator {
                     if (decl.kind === 'int') {
                         this.setVar(decl.name, exitValues[i]);
                     } else if (decl.kind === 'array') {
-                        const arraySize = typeof decl.size === 'number' 
+                        const arraySize = typeof decl.size === 'bigint' 
                             ? decl.size 
                             : this.evalExpr(decl.size);
-                        this.setVar(decl.name, new Array(arraySize || 0).fill(0));
+                        this.setVar(decl.name, new Array(Number(arraySize || 0n)).fill(0n));
                     } else if (decl.kind === 'stack') {
                         this.setVar(decl.name, []);
                     }
@@ -1053,7 +1060,7 @@ export class Evaluator {
                     if (stmt.initExprs[i] !== null) {
                         const expectedValue = this.evalExpr(stmt.initExprs[i]!);
                         const actualValue = this.getVar(decl.name);
-                        if (typeof actualValue === 'number' && actualValue !== expectedValue) {
+                        if (typeof actualValue === 'bigint' && actualValue !== expectedValue) {
                             throw new Error(`local ${decl.name} = ${expectedValue}の逆実行アサーション失敗: 実際の値は ${actualValue}`);
                         }
                     }
@@ -1177,13 +1184,13 @@ export class Evaluator {
             case 'gt': return leftVal > rightVal ? 1n : 0n;
             case 'le': return leftVal <= rightVal ? 1n : 0n;
             case 'ge': return leftVal >= rightVal ? 1n : 0n;
-            // ビット演算（既に32ビット整数として扱われる）
-            case 'bitand': return this.to32BitSigned(leftVal & rightVal);
-            case 'bitor': return this.to32BitSigned(leftVal | rightVal);
-            case 'bitxor': return this.to32BitSigned(leftVal ^ rightVal);
+            // ビット演算
+            case 'bitand': return leftVal & rightVal;
+            case 'bitor': return leftVal | rightVal;
+            case 'bitxor': return leftVal ^ rightVal;
             // 論理演算（Janusでは1=真、0=偽）
-            case 'and': return (leftVal !== 0 && rightVal !== 0) ? 1 : 0;
-            case 'or': return (leftVal !== 0 || rightVal !== 0) ? 1 : 0;
+            case 'and': return (leftVal !== 0n && rightVal !== 0n) ? 1n : 0n;
+            case 'or': return (leftVal !== 0n || rightVal !== 0n) ? 1n : 0n;
             default:
                 throw new Error(`未知の演算子: ${op}`);
         }

@@ -200,7 +200,7 @@ export class Parser {
                 if (this.check('PUNCTUATION', ']')) {
                     // サイズ未指定の配列(パラメータ用)
                     this.advance();
-                    return { kind: 'array', name, size: 0 };
+                    return { kind: 'array', name, size: 0n };
                 }
                 
                 // サイズ式をパース（数値リテラルまたは任意の式）

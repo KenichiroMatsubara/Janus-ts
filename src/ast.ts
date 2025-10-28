@@ -11,7 +11,7 @@ export type JanusType =
     | { kind: 'int' }
     | { kind: 'bool' }
     | { kind: 'stack' }
-    | { kind: 'array', size: number | Expr };
+    | { kind: 'array', size: bigint | Expr };
 
 /**
  * 二項演算子
