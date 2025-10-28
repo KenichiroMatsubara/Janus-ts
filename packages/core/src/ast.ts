@@ -54,16 +54,16 @@ export type Lval =
  * 式 (Expression)
  */
 export type Expr = 
-    | { kind: 'number', value: bigint }
-    | { kind: 'boolean', value: boolean }
-    | { kind: 'variable', name: string }
-    | { kind: 'binary', op: BinaryOp, left: Expr, right: Expr }
-    | { kind: 'unary', op: UnaryOp, expr: Expr }
-    | { kind: 'array-access', name: string, index: Expr }
-    | { kind: 'empty', stack: string }   // スタックが空か
-    | { kind: 'top', stack: string }     // スタックのトップ
-    | { kind: 'size', name: string }     // 配列またはスタックのサイズ
-    | { kind: 'nil' };                   // 空スタック定数
+    | { kind: 'number', value: bigint, line?: number, column?: number }
+    | { kind: 'boolean', value: boolean, line?: number, column?: number }
+    | { kind: 'variable', name: string, line?: number, column?: number }
+    | { kind: 'binary', op: BinaryOp, left: Expr, right: Expr, line?: number, column?: number }
+    | { kind: 'unary', op: UnaryOp, expr: Expr, line?: number, column?: number }
+    | { kind: 'array-access', name: string, index: Expr, line?: number, column?: number }
+    | { kind: 'empty', stack: string, line?: number, column?: number }   // スタックが空か
+    | { kind: 'top', stack: string, line?: number, column?: number }     // スタックのトップ
+    | { kind: 'size', name: string, line?: number, column?: number }     // 配列またはスタックのサイズ
+    | { kind: 'nil', line?: number, column?: number };                   // 空スタック定数
 
 /**
  * 変数宣言
@@ -78,18 +78,18 @@ export type VarDecl =
  * Janusプログラムの基本的な実行単位
  */
 export type Stmt = 
-    | { kind: 'skip' }
-    | { kind: 'assign', lval: Lval, op: ModOp, expr: Expr }
-    | { kind: 'swap', lval1: Lval, lval2: Lval }
-    | { kind: 'if', entryTest: Expr, thenBlock: Stmt[], elseBlock: Stmt[], exitTest: Expr }
-    | { kind: 'from', entryTest: Expr, doBlock: Stmt[], loopBlock: Stmt[], exitTest: Expr }
-    | { kind: 'iterate', varName: string, start: Expr, step: Expr, end: Expr, body: Stmt[] }
-    | { kind: 'call', name: string, args: Expr[] }
-    | { kind: 'uncall', name: string, args: Expr[] }
-    | { kind: 'push', value: Lval, stack: string }
-    | { kind: 'pop', value: Lval, stack: string }
-    | { kind: 'local', decls: VarDecl[], initExprs: (Expr | null)[], body: Stmt[], exitDecls: VarDecl[], exitExprs: (Expr | null)[] }
-    | { kind: 'show', exprs: Expr[] };
+    | { kind: 'skip', line?: number, column?: number }
+    | { kind: 'assign', lval: Lval, op: ModOp, expr: Expr, line?: number, column?: number }
+    | { kind: 'swap', lval1: Lval, lval2: Lval, line?: number, column?: number }
+    | { kind: 'if', entryTest: Expr, thenBlock: Stmt[], elseBlock: Stmt[], exitTest: Expr, line?: number, column?: number }
+    | { kind: 'from', entryTest: Expr, doBlock: Stmt[], loopBlock: Stmt[], exitTest: Expr, line?: number, column?: number }
+    | { kind: 'iterate', varName: string, start: Expr, step: Expr, end: Expr, body: Stmt[], line?: number, column?: number }
+    | { kind: 'call', name: string, args: Expr[], line?: number, column?: number }
+    | { kind: 'uncall', name: string, args: Expr[], line?: number, column?: number }
+    | { kind: 'push', value: Lval, stack: string, line?: number, column?: number }
+    | { kind: 'pop', value: Lval, stack: string, line?: number, column?: number }
+    | { kind: 'local', decls: VarDecl[], initExprs: (Expr | null)[], body: Stmt[], exitDecls: VarDecl[], exitExprs: (Expr | null)[], line?: number, column?: number }
+    | { kind: 'show', exprs: Expr[], line?: number, column?: number };
 
 /**
  * プロシージャのパラメータ定義

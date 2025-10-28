@@ -1,0 +1,94 @@
+{
+  "name": "@janus-ts/vscode-extension",
+  "displayName": "Janus Debugger",
+  "description": "VSCode debugger for Janus reversible programming language",
+  "version": "0.1.0",
+  "publisher": "janus-ts",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Debuggers"
+  ],
+  "activationEvents": [
+    "onDebug"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "breakpoints": [
+      {
+        "language": "janus"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "janus",
+        "label": "Janus Debug",
+        "program": "./dist/debugAdapter.js",
+        "runtime": "node",
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "Janusプログラムファイルのパス (.ja)"
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "起動後に自動的に停止",
+                "default": true
+              },
+              "trace": {
+                "type": "boolean",
+                "description": "デバッグアダプターのトレースを有効化",
+                "default": false
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "janus",
+            "request": "launch",
+            "name": "Launch Janus Program",
+            "program": "${file}",
+            "stopOnEntry": true
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Janus Debug: Launch",
+            "description": "Janusプログラムをデバッグ実行",
+            "body": {
+              "type": "janus",
+              "request": "launch",
+              "name": "Launch Janus Program",
+              "program": "^\"\\${file}\"",
+              "stopOnEntry": true
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "scripts": {
+    "build": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "clean": "rimraf dist",
+    "package": "vsce package",
+    "publish": "vsce publish"
+  },
+  "dependencies": {
+    "@janus-ts/core": "^0.1.0",
+    "@vscode/debugadapter": "^1.68.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.80.0",
+    "@vscode/debugprotocol": "^1.68.0",
+    "typescript": "^5.0.0"
+  }
+}

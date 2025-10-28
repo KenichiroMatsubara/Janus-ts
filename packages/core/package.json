@@ -1,0 +1,26 @@
+{
+  "name": "@janus-ts/core",
+  "version": "0.1.0",
+  "description": "Janus可逆プログラミング言語のインタープリタ本体",
+  "main": "dist/index.js",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "clean": "if (Test-Path dist) { Remove-Item -Recurse -Force dist }",
+    "test:swap": "npm run build && node --enable-source-maps dist/index.js tests/successes/swap.ja",
+    "test:fibonacci": "npm run build && node --enable-source-maps dist/index.js tests/successes/fibonacci.ja",
+    "test:TEAX": "npm run build && node --enable-source-maps dist/index.js tests/successes/TEAX.ja",
+    "test:all-timeout": "npm run build && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test_all_timeout.ps1"
+  },
+  "keywords": [
+    "janus",
+    "reversible",
+    "interpreter"
+  ],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  }
+}

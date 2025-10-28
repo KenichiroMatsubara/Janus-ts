@@ -5,6 +5,7 @@
 
 import { parseJanus } from './parser.js';
 import { Evaluator } from './evaluator.js';
+import { Debugger } from './debugger.js';
 import * as fs from 'fs';
 
 /**
@@ -13,13 +14,18 @@ import * as fs from 'fs';
 async function main() {
     const args = process.argv.slice(2);
     
-    if (args.length === 0) {
-        console.error('使用法: node index.js <ファイル名>');
+    // --debugフラグをチェック
+    const debugMode = args.includes('--debug') || args.includes('-d');
+    const fileArgs = args.filter(arg => !arg.startsWith('-'));
+    
+    if (fileArgs.length === 0) {
+        console.error('使用法: node index.js [--debug] <ファイル名>');
         console.error('例: node index.js examples/swap.ja');
+        console.error('    node index.js --debug examples/swap.ja');
         process.exit(1);
     }
 
-    const filename = args[0];
+    const filename = fileArgs[0];
     
     try {
         console.log(`ファイルを読み込み中: ${filename}`);
@@ -28,12 +34,20 @@ async function main() {
         console.log('パース中...');
         const program = parseJanus(source);
         
-        console.log('実行中...');
-        const evaluator = new Evaluator(program);
-        evaluator.runProgram();
-        
-        console.log('\n実行完了!');
-        console.log(evaluator.printStore());
+        if (debugMode) {
+            // デバッガーモードで起動
+            console.log('デバッガーモードで起動...\n');
+            const janusDebugger = new Debugger(program);
+            await janusDebugger.start();
+        } else {
+            // 通常モードで実行
+            console.log('実行中...');
+            const evaluator = new Evaluator(program);
+            evaluator.runProgram();
+            
+            console.log('\n実行完了!');
+            console.log(evaluator.printStore());
+        }
         
     } catch (error) {
         console.error(`エラー: ${(error as Error).message}`);

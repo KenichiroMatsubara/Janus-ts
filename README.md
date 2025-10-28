@@ -1,47 +1,101 @@
 # Janus-ts
 
-TypeScriptで実装された**Janus可逆プログラミング言語**のインタプリタとデバッガーです。
+TypeScriptで実装された**Janus可逆プログラミング言語**のインタープリタとデバッガーです。
 
 ## 🎯 特徴
 
 - ✅ **可逆プログラミング**: すべての計算が可逆的
 - ✅ **双方向実行**: 前進・後退どちらの方向にも実行可能
-- ✅ **インタラクティブデバッガー**: ステップ実行で動作を確認
+- ✅ **デバッグサポート**: ステップ実行、逆実行、ブレークポイント
+- ✅ **VSCode拡張機能**: 可逆デバッガーUI
 - ✅ **TypeScript実装**: 型安全な実装
+- ✅ **モノレポ構成**: コアと拡張機能を分離
 
-Haskell版の[Jana-JanusInterp](https://github.com/kirkedal/Jana-JanusInterp)をベースにしています
+Haskell版の[Jana-JanusInterp](https://github.com/kirkedal/Jana-JanusInterp)をベースにしています。
+
+## � パッケージ構成
+
+このプロジェクトはモノレポ構造を採用しています：
+
+- **[@janus-ts/core](packages/core/)**: インタープリタ本体
+- **[@janus-ts/vscode-extension](packages/vscode-extension/)**: VSCode拡張機能
 
 ## 🚀 クイックスタート
 
+### セットアップ
+
 ```bash
-# Janus-ts
-
-このリポジトリのルート `README.md` はローカル環境構築と基本的な実行手順のみに特化しています。
-詳しいプロジェクト概要、言語仕様、実装ガイド、例はすべて `docs/` 配下にまとめられています。
-
-## 前提
-
-- Node.js (推奨: 18 以上)
-- npm
-
-## セットアップ (PowerShell)
-
-```powershell
-# 依存のインストール
+# 依存関係のインストール
 npm install
 
-# コンパイル
+# 全体をビルド
 npm run build
 
-# サンプルプログラムをデバッグ実行（ソースマップ有効）
+# コアのみビルド
+npm run build:core
 ```
 
-# 開発モード
-npm run dev
+### プログラムの実行
+
+```bash
+# packages/core のディレクトリに移動
+cd packages/core
+
+# サンプルプログラムを実行
+node dist/index.js tests/successes/fibonacci.ja
+node dist/index.js tests/successes/TEAX.ja
+```
+
+### VSCodeデバッガーの使用
+
+1. VSCodeで`packages/vscode-extension`を開く
+2. F5キーでExtension Development Hostを起動
+3. Janusファイル(`.ja`)を開く
+4. F5キーでデバッグ開始
+
+## 📖 ドキュメント
+
+詳細なドキュメントは`docs/`ディレクトリにあります：
+
+- **[LANGUAGE_SPEC.md](docs/LANGUAGE_SPEC.md)**: Janus言語仕様
+- **[IMPLEMENTATION.md](docs/IMPLEMENTATION.md)**: 実装の詳細
+- **[DEBUGGER_DESIGN.md](docs/DEBUGGER_DESIGN.md)**: デバッガー設計
+- **[MONOREPO_STRUCTURE.md](docs/MONOREPO_STRUCTURE.md)**: モノレポ構造
+- **[HASKELL_REFERENCE.md](docs/HASKELL_REFERENCE.md)**: Haskell実装リファレンス
+- **[SPEC_DEVIATIONS.md](docs/SPEC_DEVIATIONS.md)**: 仕様からの逸脱
+
+## 💡 Janus言語の例
+
+### 基本的な可逆計算
+
+```janus
+procedure main()
+  int x, y
+  x += 5    // x = 5
+  y += 3    // y = 3
+  x += y    // x = 8
+```
+
+**逆実行**すると：
+
 ```
 x -= y    // x = 5
 y -= 3    // y = 0
 x -= 5    // x = 0
+```
+
+### フィボナッチ数列
+
+```janus
+procedure fib(int n, int x, int y)
+  if n = 0 then
+    x += 1
+  else
+    n -= 1
+    call fib(n, x, y)
+    x += y
+    x <=> y
+  fi n = 0
 ```
 
 ### 主要構文
@@ -56,28 +110,58 @@ x -= 5    // x = 0
 | `from e1 do ... loop ... until e2` | 可逆ループ |
 | `call proc(...)` | 手続き呼び出し |
 | `uncall proc(...)` | 逆手続き呼び出し |
+| `push(s, e)` | スタックプッシュ |
+| `pop(s, x)` | スタックポップ |
 
-## 📁 プロジェクト構造
-
-```
-Janus-ts/
-├── src/
-│   ├── ast.ts         # AST定義
-│   ├── parser.ts      # パーサー
-│   ├── evaluator.ts   # 評価器
-│   ├── debugger.ts    # デバッガー
-│   └── index.ts       # エントリポイント
-├── tests/
-│   ├── successes/     # 動作するサンプル
-│   └── fails/         # エラーケース
-└── docs/              # ドキュメント
-    ├── LANGUAGE_SPEC.md        # 言語仕様
-    └── IMPLEMENTATION_GUIDE.md # 実装ガイド
-```
-
-## 🎮 デバッガーの使い方
+## 🎮 CLIデバッガーの使い方
 
 ```bash
+cd packages/core
+node dist/debugger.js tests/debug_test.ja
+```
+
+**コマンド**:
+- `step` / `s`: 1ステップ前進
+- `back` / `b`: 1ステップ後退
+- `continue` / `c`: 継続実行
+- `break <line>`: ブレークポイント設定
+- `print <var>` / `p <var>`: 変数表示
+- `stack`: スタック表示
+- `quit` / `q`: 終了
+
+## 🔧 開発
+
+### テスト実行
+
+```bash
+# 全体のテスト
+npm test
+
+# 個別テスト
+npm run test:core
+```
+
+### ビルド（Watch モード）
+
+```bash
+npm run watch
+```
+
+### クリーンビルド
+
+```bash
+npm run clean
+npm run build
+```
+
+## 📜 ライセンス
+
+MIT
+
+## 🙏 謝辞
+
+このプロジェクトは[Jana-JanusInterp](https://github.com/kirkedal/Jana-JanusInterp)のHaskell実装を参考にしています。
+
 npm run debug tests/successes/fibonacci.ja
 ```
 

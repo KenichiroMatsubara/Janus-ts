@@ -5,21 +5,22 @@
 
 import * as readline from 'readline';
 import { parseJanus } from './parser.js';
-import { Evaluator } from './evaluator.js';
+import { DebugEvaluator } from './debug-evaluator.js';
 import { Program } from './ast.js';
 
 /**
  * デバッガーのメインクラス
  */
 export class Debugger {
-    private evaluator: Evaluator;
+    private evaluator: DebugEvaluator;
     private program: Program;
     private rl: readline.Interface;
     private running: boolean = true;
 
     constructor(program: Program) {
         this.program = program;
-        this.evaluator = new Evaluator(program);
+        this.evaluator = new DebugEvaluator(program);
+        this.evaluator.initialize();
         
         this.rl = readline.createInterface({
             input: process.stdin,
@@ -132,14 +133,18 @@ export class Debugger {
      * 順方向に1ステップ実行
      */
     private stepForward(): void {
-        const success = this.evaluator.stepForward();
-        
-        if (success) {
-            console.log(`ステップ ${this.evaluator.getCurrentStmtIndex()} を実行しました。`);
-            this.printCurrentLine();
-            this.printStore();
-        } else {
-            console.log('プログラムの終端に到達しました。');
+        try {
+            const state = this.evaluator.stepForwardDebug();
+            
+            if (state.isStopped) {
+                console.log('プログラムの終端に到達しました。');
+            } else {
+                console.log(`ステップ ${state.currentStmtIndex} を実行しました。`);
+                this.printCurrentLine(state.currentLine);
+                this.printStore();
+            }
+        } catch (error) {
+            console.error(`エラー: ${(error as Error).message}`);
         }
     }
 
@@ -147,14 +152,13 @@ export class Debugger {
      * 逆方向に1ステップ実行
      */
     private stepBackward(): void {
-        const success = this.evaluator.stepBackward();
-        
-        if (success) {
-            console.log(`ステップ ${this.evaluator.getCurrentStmtIndex()} に戻りました。`);
-            this.printCurrentLine();
+        try {
+            const state = this.evaluator.stepBackwardDebug();
+            console.log(`ステップ ${state.currentStmtIndex} に戻りました。`);
+            this.printCurrentLine(state.currentLine);
             this.printStore();
-        } else {
-            console.log('これ以上戻れません。');
+        } catch (error) {
+            console.error('これ以上戻れません。');
         }
     }
 
@@ -163,13 +167,8 @@ export class Debugger {
      */
     private runToEnd(): void {
         console.log('プログラムを最後まで実行します...');
-        let steps = 0;
-        
-        while (this.evaluator.stepForward()) {
-            steps++;
-        }
-        
-        console.log(`${steps} ステップ実行しました。`);
+        const state = this.evaluator.continueExecution();
+        console.log(`ステップ ${state.currentStmtIndex} まで実行しました。`);
         this.printStore();
     }
 
@@ -178,18 +177,30 @@ export class Debugger {
      */
     private printStore(): void {
         console.log('現在のストア:');
-        console.log(this.evaluator.printStore());
+        const state = this.evaluator.getExecutionState();
+        const vars: string[] = [];
+        state.globalStore.forEach((value, name) => {
+            if (Array.isArray(value)) {
+                vars.push(`  ${name} = [${value.join(', ')}]`);
+            } else {
+                vars.push(`  ${name} = ${value}`);
+            }
+        });
+        console.log(vars.join('\n'));
     }
 
     /**
      * 特定の変数の値を表示
      */
     private printVariable(name: string): void {
-        const store = this.evaluator.getStore();
-        const value = store.get(name);
+        const varValue = this.evaluator.getVariable(name);
         
-        if (value !== undefined) {
-            console.log(`${name} = ${value}`);
+        if (varValue !== null) {
+            if (Array.isArray(varValue.value)) {
+                console.log(`${name} = [${varValue.value.join(', ')}] (${varValue.type})`);
+            } else {
+                console.log(`${name} = ${varValue.value} (${varValue.type})`);
+            }
         } else {
             console.log(`変数 ${name} は定義されていません。`);
         }
@@ -198,8 +209,13 @@ export class Debugger {
     /**
      * 現在の行を表示
      */
-    private printCurrentLine(): void {
-        const index = this.evaluator.getCurrentStmtIndex();
+    private printCurrentLine(line?: number): void {
+        const state = this.evaluator.getExecutionState();
+        const currentLine = line !== undefined ? line : state.currentLine;
+        console.log(`現在の行: ${currentLine}`);
+        
+        // 現在の文も表示
+        const index = state.currentStmtIndex;
         if (index < this.program.main.body.length) {
             const stmt = this.program.main.body[index];
             console.log(`現在の文 [${index}]: ${this.stmtToString(stmt)}`);
