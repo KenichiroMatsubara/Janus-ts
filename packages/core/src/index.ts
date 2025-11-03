@@ -8,6 +8,13 @@ import { Evaluator } from './evaluator.js';
 import { Debugger } from './debugger.js';
 import * as fs from 'fs';
 
+// 外部から使用するためのエクスポート
+export { Parser, parseJanus } from './parser.js';
+export { Evaluator } from './evaluator.js';
+export { DebugEvaluator } from './debug-evaluator.js';
+export { Debugger } from './debugger.js';
+export * from './ast.js';
+
 /**
  * メイン関数
  */
@@ -58,4 +65,8 @@ async function main() {
     }
 }
 
-main();
+// CLIとして直接実行された場合のみmainを呼び出す
+// import.meta.urlでESModuleとして実行されているか確認
+if (import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}`) {
+    main();
+}

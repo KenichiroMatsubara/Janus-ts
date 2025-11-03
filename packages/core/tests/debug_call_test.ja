@@ -1,0 +1,10 @@
+// プロシージャ呼び出しのデバッグテスト
+procedure add(int a, int b)
+    a += b
+
+procedure main()
+    int x, y
+    x += 5
+    y += 3
+    call add(x, y)
+    show(x, y)
