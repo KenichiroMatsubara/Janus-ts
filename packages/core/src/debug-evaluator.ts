@@ -499,13 +499,8 @@ export class DebugEvaluator extends Evaluator {
                 const callStmt = stmt as any;
                 const proc = program.procedures.find(p => p.name === callStmt.name);
                 
-                // プロシージャ内にブレークポイントがあるかチェック
-                const hasBreakpointInProc = proc && proc.body.some((s: any) => 
-                    this.breakpointManager.list().some(bp => bp.line === s.line)
-                );
-                
-                if (proc && proc.body.length > 0 && hasBreakpointInProc) {
-                    // ブレークポイントがある場合のみステップイン
+                if (proc && proc.body.length > 0) {
+                    // プロシージャに入る
                     this.setupProcedureCall(proc, callStmt.args);
                     context.currentIndex++;
                     
@@ -518,14 +513,13 @@ export class DebugEvaluator extends Evaluator {
                     this.executionContextStack.push(newContext);
                     this.recordHistory('forward');
                     
-                    const currentLine = this.getCurrentLine();
                     if (!this.isStopped && this.checkBreakpoint('forward')) {
                         this.isPaused = true;
                     }
                     
                     return this.getExecutionState();
                 } else {
-                    // ブレークポイントがない場合は通常実行（スキップ）
+                    // プロシージャが空、または見つからない場合は通常実行
                     this.evalStmtPublic(stmt);
                     context.currentIndex++;
                 }
@@ -534,11 +528,7 @@ export class DebugEvaluator extends Evaluator {
                 const uncallStmt = stmt as any;
                 const proc = program.procedures.find(p => p.name === uncallStmt.name);
                 
-                const hasBreakpointInProc = proc && proc.body.some((s: any) => 
-                    this.breakpointManager.list().some(bp => bp.line === s.line)
-                );
-                
-                if (proc && proc.body.length > 0 && hasBreakpointInProc) {
+                if (proc && proc.body.length > 0) {
                     this.setupProcedureCall(proc, uncallStmt.args);
                     context.currentIndex++;
                     
@@ -929,8 +919,19 @@ export class DebugEvaluator extends Evaluator {
      */
     private getCurrentLine(): number {
         const stmt = this.getCurrentStatement();
-        // lineが未定義の場合は1を返す（0は無効な行番号）
         if (!stmt || stmt.line === undefined || stmt.line === null) {
+            // コンテキストスタックが空でない場合、最後に実行した行を返す
+            if (this.executionContextStack.length > 0) {
+                const context = this.executionContextStack[this.executionContextStack.length - 1];
+                // 前のステートメントの行番号を試す
+                if (context.currentIndex > 0 && context.currentIndex <= context.stmts.length) {
+                    const prevStmt = context.stmts[context.currentIndex - 1];
+                    if (prevStmt && prevStmt.line) {
+                        return prevStmt.line;
+                    }
+                }
+            }
+            // どうしても取得できない場合のみ1を返す
             return 1;
         }
         return stmt.line;
