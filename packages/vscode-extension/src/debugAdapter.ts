@@ -96,11 +96,6 @@ export class JanusDebugAdapter extends LoggingDebugSession {
         response: DebugProtocol.SetBreakpointsResponse,
         args: DebugProtocol.SetBreakpointsArguments
     ): void {
-        console.log('[BREAKPOINT] setBreakPointsRequest called');
-        console.log('[BREAKPOINT] Source:', args.source?.path);
-        console.log('[BREAKPOINT] Lines requested:', args.lines);
-        console.log('[BREAKPOINT] Breakpoints array:', args.breakpoints);
-        
         if (!this._debugSession) {
             response.body = { breakpoints: [] };
             this.sendResponse(response);
@@ -111,12 +106,10 @@ export class JanusDebugAdapter extends LoggingDebugSession {
         this._debugSession.clearBreakpoints();
 
         const breakpoints: Breakpoint[] = clientLines.map(line => {
-            console.log('[BREAKPOINT] Setting breakpoint at line:', line);
             this._debugSession!.setBreakpoint(line);
             return new Breakpoint(true, line);
         });
 
-        console.log('[BREAKPOINT] Returning breakpoints:', breakpoints.length);
         response.body = { breakpoints: breakpoints };
         this.sendResponse(response);
     }
