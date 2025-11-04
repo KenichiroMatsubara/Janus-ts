@@ -18,4 +18,3 @@ procedure main()
     int n
     n += 4
     call fib(x1, x2, n)
-

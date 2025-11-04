@@ -1,0 +1,14 @@
+// from文のデバッグテスト
+procedure main()
+    int x, y
+    x += 1
+    
+    from y = 0
+    do
+        y += 1
+    loop
+        x += 1
+        y += 1
+    until y = 5
+    
+    show(x, y)

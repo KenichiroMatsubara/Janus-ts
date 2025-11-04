@@ -1,0 +1,11 @@
+// local文のデバッグテスト
+procedure main()
+    int x
+    x += 10
+    
+    local int y = x
+        y += 5
+        x += y
+    delocal int y = x - 5
+    
+    show(x)
