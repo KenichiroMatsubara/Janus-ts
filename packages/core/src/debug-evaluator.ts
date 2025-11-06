@@ -174,6 +174,81 @@ export class BreakpointManager {
     }
     
     /**
+     * 指定プロシージャ内にブレークポイントがあるかチェック
+     */
+    hasBreakpointInProcedure(proc: Procedure): boolean {
+        if (!proc.body || proc.body.length === 0) return false;
+        
+        for (const stmt of proc.body) {
+            if (stmt.line && this.breakpoints.has(stmt.line)) {
+                const bp = this.breakpoints.get(stmt.line);
+                if (bp && bp.enabled) {
+                    return true;
+                }
+            }
+            // if文やfrom文などのネストした構造もチェック
+            if (this.hasBreakpointInStmt(stmt)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    
+    /**
+     * ステートメント内にブレークポイントがあるかチェック（再帰的）
+     */
+    private hasBreakpointInStmt(stmt: any): boolean {
+        // if文のチェック
+        if (stmt.kind === 'if' && stmt.then && stmt.else) {
+            for (const s of stmt.then) {
+                if (s.line && this.breakpoints.has(s.line)) {
+                    const bp = this.breakpoints.get(s.line);
+                    if (bp && bp.enabled) return true;
+                }
+                if (this.hasBreakpointInStmt(s)) return true;
+            }
+            for (const s of stmt.else) {
+                if (s.line && this.breakpoints.has(s.line)) {
+                    const bp = this.breakpoints.get(s.line);
+                    if (bp && bp.enabled) return true;
+                }
+                if (this.hasBreakpointInStmt(s)) return true;
+            }
+        }
+        
+        // from文のチェック
+        if (stmt.kind === 'from' && stmt.do && stmt.loop) {
+            for (const s of stmt.do) {
+                if (s.line && this.breakpoints.has(s.line)) {
+                    const bp = this.breakpoints.get(s.line);
+                    if (bp && bp.enabled) return true;
+                }
+                if (this.hasBreakpointInStmt(s)) return true;
+            }
+            for (const s of stmt.loop) {
+                if (s.line && this.breakpoints.has(s.line)) {
+                    const bp = this.breakpoints.get(s.line);
+                    if (bp && bp.enabled) return true;
+                }
+                if (this.hasBreakpointInStmt(s)) return true;
+            }
+        }
+        
+        // local文のチェック
+        if (stmt.kind === 'local' && stmt.body) {
+            for (const s of stmt.body) {
+                if (s.line && this.breakpoints.has(s.line)) {
+                    const bp = this.breakpoints.get(s.line);
+                    if (bp && bp.enabled) return true;
+                }
+                if (this.hasBreakpointInStmt(s)) return true;
+            }
+        }
+        
+        return false;
+    }
+    
+    /**
      * すべてのブレークポイントを取得
      */
     list(): BreakpointInfo[] {
@@ -395,6 +470,8 @@ export class DebugEvaluator extends Evaluator {
                 const thenBranchTaken = context.thenBranchTaken ?? true;
                 const exitTestPassed = thenBranchTaken ? (exitTestResult !== 0n) : (exitTestResult === 0n);
                 
+                console.log(`[DEBUG] if statement: exit test = ${exitTestResult !== 0n}, expected ${thenBranchTaken ? 'true' : 'false'}, passed: ${exitTestPassed}`);
+                
                 if (!exitTestPassed) {
                     const branchName = thenBranchTaken ? 'then' : 'else';
                     const expected = thenBranchTaken ? '真' : '偽';
@@ -406,6 +483,8 @@ export class DebugEvaluator extends Evaluator {
             if (context.localStatement) {
                 const localStmt = context.localStatement;
                 const state = this.getState();
+                
+                console.log(`[DEBUG] local statement: exiting scope, validating ${localStmt.exitExprs.length} variables`);
                 
                 localStmt.exitExprs.forEach((exitExpr: any, i: number) => {
                     if (exitExpr) {
@@ -445,6 +524,8 @@ export class DebugEvaluator extends Evaluator {
                 } else if (context.fromPhase === 'loop') {
                     const exitTestResult = this.evalExprPublic(fromStmt.exitTest);
                     
+                    console.log(`[DEBUG] from statement: exit test = ${exitTestResult !== 0n}, ${exitTestResult !== 0n ? 'exiting loop' : 'continuing loop'}`);
+                    
                     if (exitTestResult === 0n) {
                         context.currentIndex = 0;
                         this.recordHistory('forward');
@@ -477,6 +558,7 @@ export class DebugEvaluator extends Evaluator {
             this.executionContextStack.pop();
             
             if (context.procedure) {
+                console.log(`[DEBUG] Exiting procedure '${context.procedure.name}'`);
                 this.cleanupProcedureCall(context);
             }
             
@@ -500,24 +582,35 @@ export class DebugEvaluator extends Evaluator {
                 const proc = program.procedures.find(p => p.name === callStmt.name);
                 
                 if (proc && proc.body.length > 0) {
-                    // プロシージャに入る
-                    this.setupProcedureCall(proc, callStmt.args);
-                    context.currentIndex++;
+                    // スマートステップイン: プロシージャにブレークポイントがあるかチェック
+                    const hasBreakpoint = this.breakpointManager.hasBreakpointInProcedure(proc);
                     
-                    const newContext = {
-                        procedure: proc,
-                        stmts: proc.body,
-                        currentIndex: 0,
-                        args: callStmt.args
-                    };
-                    this.executionContextStack.push(newContext);
-                    this.recordHistory('forward');
-                    
-                    if (!this.isStopped && this.checkBreakpoint('forward')) {
-                        this.isPaused = true;
+                    if (hasBreakpoint) {
+                        // ブレークポイントがある場合はステップインする
+                        console.log(`[DEBUG] Stepping into procedure '${proc.name}' (has breakpoints)`);
+                        this.setupProcedureCall(proc, callStmt.args);
+                        context.currentIndex++;
+                        
+                        const newContext = {
+                            procedure: proc,
+                            stmts: proc.body,
+                            currentIndex: 0,
+                            args: callStmt.args
+                        };
+                        this.executionContextStack.push(newContext);
+                        this.recordHistory('forward');
+                        
+                        if (!this.isStopped && this.checkBreakpoint('forward')) {
+                            this.isPaused = true;
+                        }
+                        
+                        return this.getExecutionState();
+                    } else {
+                        // ブレークポイントがない場合は通常実行（スキップ）
+                        console.log(`[DEBUG] Skipping procedure '${proc.name}' (no breakpoints)`);
+                        this.evalStmtPublic(stmt);
+                        context.currentIndex++;
                     }
-                    
-                    return this.getExecutionState();
                 } else {
                     // プロシージャが空、または見つからない場合は通常実行
                     this.evalStmtPublic(stmt);
@@ -529,22 +622,34 @@ export class DebugEvaluator extends Evaluator {
                 const proc = program.procedures.find(p => p.name === uncallStmt.name);
                 
                 if (proc && proc.body.length > 0) {
-                    this.setupProcedureCall(proc, uncallStmt.args);
-                    context.currentIndex++;
+                    // スマートステップイン: プロシージャにブレークポイントがあるかチェック
+                    const hasBreakpoint = this.breakpointManager.hasBreakpointInProcedure(proc);
                     
-                    this.executionContextStack.push({
-                        procedure: proc,
-                        stmts: proc.body,
-                        currentIndex: proc.body.length - 1,
-                        args: uncallStmt.args
-                    });
-                    
-                    this.recordHistory('forward');
-                    if (!this.isStopped && this.checkBreakpoint('forward')) {
-                        this.isPaused = true;
+                    if (hasBreakpoint) {
+                        // ブレークポイントがある場合はステップインする
+                        console.log(`[DEBUG] Stepping into uncall '${proc.name}' (has breakpoints)`);
+                        this.setupProcedureCall(proc, uncallStmt.args);
+                        context.currentIndex++;
+                        
+                        this.executionContextStack.push({
+                            procedure: proc,
+                            stmts: proc.body,
+                            currentIndex: proc.body.length - 1,
+                            args: uncallStmt.args
+                        });
+                        
+                        this.recordHistory('forward');
+                        if (!this.isStopped && this.checkBreakpoint('forward')) {
+                            this.isPaused = true;
+                        }
+                        
+                        return this.getExecutionState();
+                    } else {
+                        // ブレークポイントがない場合は通常実行（スキップ）
+                        console.log(`[DEBUG] Skipping uncall '${proc.name}' (no breakpoints)`);
+                        this.evalStmtPublic(stmt);
+                        context.currentIndex++;
                     }
-                    
-                    return this.getExecutionState();
                 } else {
                     this.evalStmtPublic(stmt);
                     context.currentIndex++;
@@ -554,6 +659,8 @@ export class DebugEvaluator extends Evaluator {
                 const testResult = this.evalExprPublic(ifStmt.entryTest);
                 const thenBranchTaken = testResult !== 0n;
                 const blockToExecute = thenBranchTaken ? ifStmt.thenBlock : ifStmt.elseBlock;
+                
+                console.log(`[DEBUG] if statement: entry test = ${testResult !== 0n}, taking ${thenBranchTaken ? 'then' : 'else'} branch`);
                 
                 context.currentIndex++;
                 const newContext: ExecutionContext = {
@@ -573,6 +680,8 @@ export class DebugEvaluator extends Evaluator {
                 return this.getExecutionState();
             } else if (stmt.kind === 'local') {
                 const localStmt = stmt as any;
+                console.log(`[DEBUG] local statement: entering scope with ${localStmt.decls.length} variables`);
+                
                 context.currentIndex++;
                 
                 const newContext: ExecutionContext = {
@@ -608,6 +717,8 @@ export class DebugEvaluator extends Evaluator {
             } else if (stmt.kind === 'from') {
                 const fromStmt = stmt as any;
                 const entryTestResult = this.evalExprPublic(fromStmt.entryTest);
+                
+                console.log(`[DEBUG] from statement: entry test = ${entryTestResult !== 0n}`);
                 
                 if (entryTestResult !== 0n) {
                     const newContext: ExecutionContext = {
