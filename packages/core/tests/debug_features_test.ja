@@ -6,41 +6,41 @@
 // 4. local文 (スコープ)
 
 // ========================================
-// テスト1: シンプルなプロシージャ
+// テスト1: シンプルなプロシージャ (ブレークポイント設置)
 // ========================================
 procedure simple_add(int a, int b)
-    a += b  // line 11: ブレークポイント設置推奨
+    a += b  // ★ line 12: ブレークポイント設置推奨
 
 procedure simple_multiply(int x, int n)
     from n != 0
     do
     loop
-        x += x
+        x += x  // ★ line 19: ブレークポイント設置推奨
         n -= 1
-    until n = 0  // line 19: ブレークポイント設置推奨
+    until n = 0
 
 // ========================================
-// テスト2: if文を含むプロシージャ
+// テスト2: if文を含むプロシージャ (ブレークポイント設置)
 // ========================================
 procedure conditional_op(int value)
     if value > 5
     then
-        value += 10  // line 27: ブレークポイント設置推奨
+        value += 10  // ★ line 29: ブレークポイント設置推奨
     else
         value += 1
     fi value > 15
 
 // ========================================
-// テスト3: local文を含むプロシージャ
+// テスト3: local文を含むプロシージャ (ブレークポイント設置)
 // ========================================
 procedure with_local(int result)
     local int temp = 10
-        temp += 5
-        result += temp  // line 39: ブレークポイント設置推奨
+        temp += 5  // ★ line 40: ブレークポイント設置推奨
+        result += temp
     delocal int temp = 15
 
 // ========================================
-// テスト4: ネストした構造
+// テスト4: ネストした構造 (ブレークポイント設置)
 // ========================================
 procedure nested_ops(int x)
     if x > 0
@@ -49,8 +49,8 @@ procedure nested_ops(int x)
             from y != 0
             do
             loop
-                x += 1
-                y -= 1  // line 53: ブレークポイント設置推奨
+                x += 1  // ★ line 54: ブレークポイント設置推奨
+                y -= 1
             until y = 0
         delocal int y = 0
     else
@@ -66,22 +66,22 @@ procedure main()
     // テスト1: simple_add (ブレークポイントあり)
     a += 3
     b += 5
-    call simple_add(a, b)  // line 69: aが8になる
+    call simple_add(a, b)  // aが8になる
     
-    // テスト2: simple_multiply (ブレークポイントなし - スキップされるべき)
+    // テスト2: simple_multiply (ブレークポイントあり)
     result += 2
-    call simple_multiply(result, 3)
+    call simple_multiply(result, 3)  // result=16になる
     
     // テスト3: conditional_op (if文テスト)
     result += 0
-    call conditional_op(result)  // line 77: result=16になる
+    call conditional_op(result)  // result=26になる
     
     // テスト4: with_local (local文テスト)
     result += 0
-    call with_local(result)  // line 81: result=31になる
+    call with_local(result)  // result=41になる
     
     // テスト5: nested_ops (複雑なネスト)
     result += 0
-    call nested_ops(result)  // line 85: result=31のまま (x>0なのでループ実行)
+    call nested_ops(result)  // result=41のまま (x>0なのでループ実行)
     
     show(a, b, result)

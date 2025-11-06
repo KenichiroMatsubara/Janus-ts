@@ -4,8 +4,8 @@ procedure main()
     x += 10
     
     local int y = x
-        y += 5
+        y += 5  // ★ line 7: ブレークポイント設置推奨
         x += y
-    delocal int y = x - 5
+    delocal int y = 15  // x=10, y=15になる
     
     show(x)
