@@ -103,7 +103,8 @@ export class JanusDebugAdapter extends LoggingDebugSession {
         }
 
         const clientLines = args.lines || [];
-        this._debugSession.clearBreakpoints();
+        // clearBreakpoints()を呼ばずに、ブレークポイントを追加していく
+        // すべてのファイルのブレークポイントを保持するため
 
         const breakpoints: Breakpoint[] = clientLines.map(line => {
             this._debugSession!.setBreakpoint(line);

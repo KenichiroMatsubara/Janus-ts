@@ -9,13 +9,13 @@
 // テスト1: シンプルなプロシージャ (ブレークポイント設置)
 // ========================================
 procedure simple_add(int a, int b)
-    a += b  // ★ line 12: ブレークポイント設置推奨
+    a += b  // ★ line 12: ブレークポイント設置位置
 
 procedure simple_multiply(int x, int n)
     from n != 0
     do
     loop
-        x += x  // ★ line 19: ブレークポイント設置推奨
+        x += x  // ★ line 18: ブレークポイント設置位置
         n -= 1
     until n = 0
 
@@ -25,7 +25,7 @@ procedure simple_multiply(int x, int n)
 procedure conditional_op(int value)
     if value > 5
     then
-        value += 10  // ★ line 29: ブレークポイント設置推奨
+        value += 10  // ★ line 28: ブレークポイント設置位置
     else
         value += 1
     fi value > 15
@@ -35,7 +35,7 @@ procedure conditional_op(int value)
 // ========================================
 procedure with_local(int result)
     local int temp = 10
-        temp += 5  // ★ line 40: ブレークポイント設置推奨
+        temp += 5  // ★ line 38: ブレークポイント設置位置
         result += temp
     delocal int temp = 15
 
@@ -49,7 +49,7 @@ procedure nested_ops(int x)
             from y != 0
             do
             loop
-                x += 1  // ★ line 54: ブレークポイント設置推奨
+                x += 1  // ★ line 52: ブレークポイント設置位置
                 y -= 1
             until y = 0
         delocal int y = 0
