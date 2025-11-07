@@ -205,38 +205,50 @@ export class BreakpointManager {
      */
     private hasBreakpointInStmt(stmt: any): boolean {
         // if文のチェック
-        if (stmt.kind === 'if' && stmt.then && stmt.else) {
-            for (const s of stmt.then) {
-                if (s.line && this.breakpoints.has(s.line)) {
-                    const bp = this.breakpoints.get(s.line);
-                    if (bp && bp.enabled) return true;
+        if (stmt.kind === 'if') {
+            // thenBlockのチェック
+            if (stmt.thenBlock && Array.isArray(stmt.thenBlock)) {
+                for (const s of stmt.thenBlock) {
+                    if (s.line && this.breakpoints.has(s.line)) {
+                        const bp = this.breakpoints.get(s.line);
+                        if (bp && bp.enabled) return true;
+                    }
+                    if (this.hasBreakpointInStmt(s)) return true;
                 }
-                if (this.hasBreakpointInStmt(s)) return true;
             }
-            for (const s of stmt.else) {
-                if (s.line && this.breakpoints.has(s.line)) {
-                    const bp = this.breakpoints.get(s.line);
-                    if (bp && bp.enabled) return true;
+            // elseBlockのチェック
+            if (stmt.elseBlock && Array.isArray(stmt.elseBlock)) {
+                for (const s of stmt.elseBlock) {
+                    if (s.line && this.breakpoints.has(s.line)) {
+                        const bp = this.breakpoints.get(s.line);
+                        if (bp && bp.enabled) return true;
+                    }
+                    if (this.hasBreakpointInStmt(s)) return true;
                 }
-                if (this.hasBreakpointInStmt(s)) return true;
             }
         }
         
         // from文のチェック
-        if (stmt.kind === 'from' && stmt.do && stmt.loop) {
-            for (const s of stmt.do) {
-                if (s.line && this.breakpoints.has(s.line)) {
-                    const bp = this.breakpoints.get(s.line);
-                    if (bp && bp.enabled) return true;
+        if (stmt.kind === 'from') {
+            // doBlockのチェック
+            if (stmt.doBlock && Array.isArray(stmt.doBlock)) {
+                for (const s of stmt.doBlock) {
+                    if (s.line && this.breakpoints.has(s.line)) {
+                        const bp = this.breakpoints.get(s.line);
+                        if (bp && bp.enabled) return true;
+                    }
+                    if (this.hasBreakpointInStmt(s)) return true;
                 }
-                if (this.hasBreakpointInStmt(s)) return true;
             }
-            for (const s of stmt.loop) {
-                if (s.line && this.breakpoints.has(s.line)) {
-                    const bp = this.breakpoints.get(s.line);
-                    if (bp && bp.enabled) return true;
+            // loopBlockのチェック
+            if (stmt.loopBlock && Array.isArray(stmt.loopBlock)) {
+                for (const s of stmt.loopBlock) {
+                    if (s.line && this.breakpoints.has(s.line)) {
+                        const bp = this.breakpoints.get(s.line);
+                        if (bp && bp.enabled) return true;
+                    }
+                    if (this.hasBreakpointInStmt(s)) return true;
                 }
-                if (this.hasBreakpointInStmt(s)) return true;
             }
         }
         
