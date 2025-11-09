@@ -103,12 +103,19 @@ export class JanusDebugAdapter extends LoggingDebugSession {
         }
 
         const clientLines = args.lines || [];
-        // clearBreakpoints()を呼ばずに、ブレークポイントを追加していく
-        // すべてのファイルのブレークポイントを保持するため
+        const requestedFilePath = args.source?.path;
+        const debuggingFilePath = this._debugSession.getProgramPath();
+        
+        // 現在デバッグ中のファイルと一致するかチェック
+        const isCurrentFile = !!(requestedFilePath && debuggingFilePath && 
+            path.resolve(requestedFilePath) === path.resolve(debuggingFilePath));
 
+        // 現在のファイルのブレークポイントのみを設定
         const breakpoints: Breakpoint[] = clientLines.map(line => {
-            this._debugSession!.setBreakpoint(line);
-            return new Breakpoint(true, line);
+            if (isCurrentFile) {
+                this._debugSession!.setBreakpoint(line);
+            }
+            return new Breakpoint(isCurrentFile, line);
         });
 
         response.body = { breakpoints: breakpoints };
