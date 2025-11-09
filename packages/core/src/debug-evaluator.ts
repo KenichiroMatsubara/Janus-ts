@@ -141,7 +141,6 @@ export class BreakpointManager {
             hitCount: 0,
         };
         this.breakpoints.set(line, bp);
-        console.log(`[DEBUG] Breakpoint set at line ${line} (direction: ${direction})`);
         return bp;
     }
     
@@ -180,14 +179,10 @@ export class BreakpointManager {
     hasBreakpointInProcedure(proc: Procedure): boolean {
         if (!proc.body || proc.body.length === 0) return false;
         
-        const allBreakpoints = Array.from(this.breakpoints.keys()).join(', ');
-        console.log(`[DEBUG] Checking breakpoints in procedure '${proc.name}', current breakpoints: [${allBreakpoints}]`);
-        
         for (const stmt of proc.body) {
             if (stmt.line && this.breakpoints.has(stmt.line)) {
                 const bp = this.breakpoints.get(stmt.line);
                 if (bp && bp.enabled) {
-                    console.log(`[DEBUG] Found breakpoint at line ${stmt.line} in procedure '${proc.name}'`);
                     return true;
                 }
             }
@@ -196,7 +191,6 @@ export class BreakpointManager {
                 return true;
             }
         }
-        console.log(`[DEBUG] No breakpoints found in procedure '${proc.name}'`);
         return false;
     }
     
