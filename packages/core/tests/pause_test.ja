@@ -1,0 +1,28 @@
+// Pause機能テストプログラム
+// Continue実行中にPauseボタンで停止できるかテスト
+
+procedure main()
+    int counter
+    int result
+    
+    // 長いループでPause機能をテスト
+    // Continueで実行開始後、途中でPauseボタンを押す
+    
+    // ループ1: 0から100まで加算
+    from counter = 0 loop
+        result += counter
+        counter += 1
+    until counter = 100
+    
+    // ここにブレークポイントを設定
+    // 途中でPauseすると、counterとresultの途中経過が見える
+    
+    // ループ2: さらに100回加算
+    from counter = 100 loop
+        result += counter
+        counter += 1
+    until counter = 200
+    
+    // 最終ブレークポイント
+    // result = 0+1+2+...+199 = 19900になるはず
+    counter += 0  // ダミー行(ブレークポイント用)

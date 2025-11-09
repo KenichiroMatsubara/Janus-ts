@@ -1,6 +1,8 @@
-# TypeScript標準拡張機能の提案
+# TypeScript標準拡張機能の提案（参考メモ）
 
-Janus VS Code拡張機能に追加すべき、TypeScript標準拡張機能にある便利な機能の一覧です。
+> **Note**: これらは「あったらいいな」程度の機能メモです。実装優先度は低めです。
+
+Janus VS Code拡張機能に追加できそうな、TypeScript標準拡張機能にある便利な機能の一覧です。
 
 ---
 
@@ -12,42 +14,74 @@ Janus VS Code拡張機能に追加すべき、TypeScript標準拡張機能にあ
 | ✅ 参照検索 | `Shift+F12` | 全参照箇所を表示 |
 | ✅ シンボル検索 | `Ctrl+Shift+O` | ファイル内のシンボル一覧 |
 | ✅ ホバー情報 | マウスオーバー | 型情報表示 |
-| ✅ コード補完 | `Ctrl+Space` | キーワード・プロシージャ名 |
+| ✅ コード補完 | `Ctrl+Space` | キーワード・プロシージャ名・変数名 |
 | ✅ リネーム | `F2` | シンボルの一括変更 |
 | ✅ シンタックスハイライト | - | 色分け表示 |
 | ✅ 診断（エラー検出） | - | リアルタイム構文チェック |
 
 ---
 
-## 🎯 実装推奨機能（高優先度）
+## 💡 将来的に実装できそうな機能（メモ）
 
-### 1. **署名ヘルプ (Signature Help)**
+### 署名ヘルプ (Signature Help)
 - **ショートカット**: `Ctrl+Shift+Space`
 - **説明**: 関数呼び出し時に引数の型とヒントを表示
-- **例**:
-  ```janus
-  call add(█)
-       ^^^
-       add(int a, int b) ← 現在の引数位置を強調表示
-  ```
-- **実装**: `SignatureHelpProvider`
-- **優先度**: ⭐⭐⭐⭐⭐
+- **API**: `SignatureHelpProvider`
 
-### 2. **型定義へ移動 (Go to Type Definition)**
-- **ショートカット**: なし（デフォルト）
-- **説明**: 変数の型定義にジャンプ（Janusでは`int`/`stack`など）
-- **実装**: `TypeDefinitionProvider`
-- **優先度**: ⭐⭐⭐
+### フォーマッター (Document Formatting)
+- **ショートカット**: `Shift+Alt+F`
+- **説明**: コードを自動整形（インデント、スペースなど）
+- **API**: `DocumentFormattingEditProvider`, `DocumentRangeFormattingEditProvider`
 
-### 3. **実装へ移動 (Go to Implementation)**
-- **ショートカット**: `Ctrl+F12`
-- **説明**: プロシージャの実装に移動（将来的にインターフェース的な概念があれば有用）
-- **実装**: `ImplementationProvider`
-- **優先度**: ⭐⭐
+### コードアクション (Code Actions)
+- **ショートカット**: `Ctrl+.`
+- **説明**: クイックフィックス、リファクタリングの提案
+- **API**: `CodeActionProvider`
 
-### 4. **コールヒエラルキー (Call Hierarchy)**
+### コールヒエラルキー (Call Hierarchy)
 - **ショートカット**: `Shift+Alt+H`
 - **説明**: プロシージャがどこから呼ばれているか、何を呼んでいるかを階層表示
+- **API**: `CallHierarchyProvider`
+
+### インレイヒント (Inlay Hints)
+- **説明**: エディタ内に型ヒントやパラメータ名を表示
+- **API**: `InlayHintsProvider`
+
+### セマンティックハイライト (Semantic Highlighting)
+- **説明**: 意味に基づいた色分け（変数、プロシージャ、キーワードで異なる色）
+- **API**: `DocumentSemanticTokensProvider`
+
+### 折りたたみ範囲 (Folding Range)
+- **説明**: プロシージャやif文を折りたたみ
+- **API**: `FoldingRangeProvider`
+
+### 選択範囲拡張 (Selection Range)
+- **ショートカット**: `Shift+Alt+→` / `Shift+Alt+←`
+- **説明**: 選択範囲をスマートに拡大/縮小
+- **API**: `SelectionRangeProvider`
+
+---
+
+## 🔧 Janus特有の機能アイデア
+
+### 可逆性チェッカー (Reversibility Checker)
+- **説明**: プログラムが可逆かどうかを静的解析
+- **例**: `x += 10` と `x -= 10` が対応しているか
+
+### 実行トレース可視化 (Execution Trace)
+- **説明**: デバッグ時に順方向・逆方向の実行履歴を表示
+
+### スタック可視化 (Stack Visualizer)
+- **説明**: スタック操作を視覚的に表示
+
+---
+
+## 📚 参考リンク
+
+- [VS Code API - Language Extensions](https://code.visualstudio.com/api/language-extensions/overview)
+- [Language Server Protocol](https://microsoft.github.io/language-server-protocol/)
+- [TypeScript Language Features](https://code.visualstudio.com/docs/languages/typescript)
+
 - **例**:
   ```
   main

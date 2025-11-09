@@ -76,6 +76,32 @@ export class JanusDebugSession {
         return { stopped: true, terminated: false, reason: state.isPaused ? 'breakpoint' : 'step' };
     }
 
+    stepIn(): StepResult {
+        if (!this._evaluator || !this._isRunning) {
+            return { stopped: true, terminated: true };
+        }
+        // Step Inは常にプロシージャに入る（スマートステップインとは異なる）
+        const state = this._evaluator.stepInDebug();
+        if (state.isStopped) {
+            this._isRunning = false;
+            return { stopped: false, terminated: true };
+        }
+        return { stopped: true, terminated: false, reason: state.isPaused ? 'breakpoint' : 'step' };
+    }
+
+    stepOut(): StepResult {
+        if (!this._evaluator || !this._isRunning) {
+            return { stopped: true, terminated: true };
+        }
+        // 現在のプロシージャから抜けるまで実行
+        const state = this._evaluator.stepOutDebug();
+        if (state.isStopped) {
+            this._isRunning = false;
+            return { stopped: false, terminated: true };
+        }
+        return { stopped: true, terminated: false, reason: state.isPaused ? 'breakpoint' : 'step' };
+    }
+
     continue(): StepResult {
         if (!this._evaluator || !this._isRunning) {
             return { stopped: true, terminated: true };
@@ -98,6 +124,12 @@ export class JanusDebugSession {
             return { stopped: false, terminated: true };
         }
         return { stopped: true, terminated: false, reason: state.isPaused ? 'breakpoint' : 'pause' };
+    }
+
+    pause(): void {
+        if (this._evaluator) {
+            this._evaluator.requestPause();
+        }
     }
 
     getExecutionState(): ExecutionState | null {

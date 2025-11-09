@@ -1,0 +1,125 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Janus",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#operators"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#functions"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.janus",
+          "match": "//.*$"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.janus",
+          "match": "\\b(if|then|else|fi|from|do|loop|until|call|uncall|iterate|by|to|end)\\b"
+        },
+        {
+          "name": "keyword.other.janus",
+          "match": "\\b(procedure|local|delocal|skip|show|nil|push|pop)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "storage.type.janus",
+          "match": "\\b(int|stack)\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.janus",
+          "match": "\\b\\d+\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.assignment.janus",
+          "match": "(\\+=|-=|\\^=|<=>)"
+        },
+        {
+          "name": "keyword.operator.comparison.janus",
+          "match": "(==|!=|<=|>=|<|>|=)"
+        },
+        {
+          "name": "keyword.operator.logical.janus",
+          "match": "(\\|\\||&&|!)"
+        },
+        {
+          "name": "keyword.operator.arithmetic.janus",
+          "match": "(\\+|-|\\*|/|%|\\^)"
+        },
+        {
+          "name": "keyword.operator.bitwise.janus",
+          "match": "(&|\\||<<|>>)"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "entity.name.function.janus",
+          "match": "\\b(procedure)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.other.janus"
+            },
+            "2": {
+              "name": "entity.name.function.janus"
+            }
+          }
+        },
+        {
+          "name": "support.function.janus",
+          "match": "\\b(size)\\b"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.janus",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.janus",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "scopeName": "source.janus"
+}

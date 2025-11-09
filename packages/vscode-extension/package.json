@@ -83,7 +83,77 @@
         "aliases": ["Janus", "janus"],
         "configuration": "./language-configuration.json"
       }
-    ]
+    ],
+    "grammars": [
+      {
+        "language": "janus",
+        "scopeName": "source.janus",
+        "path": "./syntaxes/janus.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "Janus",
+      "properties": {
+        "janus.debugger.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable/disable Janus debugger functionality",
+          "scope": "resource"
+        },
+        "janus.diagnostics.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable/disable real-time syntax checking",
+          "scope": "resource"
+        },
+        "janus.runner.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable/disable Run button in status bar",
+          "scope": "resource"
+        },
+        "janus.runner.codeLens.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable/disable Run and Debug buttons at the top of files",
+          "scope": "resource"
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "janus.run",
+        "title": "Run Janus Program",
+        "category": "Janus",
+        "icon": "$(play)"
+      },
+      {
+        "command": "janus.debug",
+        "title": "Debug Janus Program",
+        "category": "Janus",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "janus.clearOutput",
+        "title": "Clear Janus Output",
+        "category": "Janus",
+        "icon": "$(clear-all)"
+      }
+    ],
+    "menus": {
+      "editor/title/run": [
+        {
+          "command": "janus.run",
+          "when": "resourceLangId == janus",
+          "group": "navigation@1"
+        },
+        {
+          "command": "janus.debug",
+          "when": "resourceLangId == janus",
+          "group": "navigation@2"
+        }
+      ]
+    }
   },
   "scripts": {
     "build": "tsc -p ./",

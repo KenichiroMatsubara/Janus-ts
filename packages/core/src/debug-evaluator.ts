@@ -4,7 +4,22 @@
 // ============================================================
 
 import { Evaluator, EvaluatorState, Store, VarTypeInfo, Direction, Scope } from './evaluator.js';
-import { Program, Stmt, Procedure } from './ast.js';
+import { Program, Stmt, Procedure, Expr, VarDecl } from './ast.js';
+
+/**
+ * if文ステートメント型
+ */
+type IfStmt = Extract<Stmt, { kind: 'if' }>;
+
+/**
+ * local文ステートメント型
+ */
+type LocalStmt = Extract<Stmt, { kind: 'local' }>;
+
+/**
+ * from文ステートメント型
+ */
+type FromStmt = Extract<Stmt, { kind: 'from' }>;
 
 /**
  * ブレークポイント情報
@@ -57,18 +72,18 @@ export interface CallStackEntry {
 }
 
 /**
- * 実行コンテキスト（プロシージャ実行中の状態）
+ * 実行コンテキスト(プロシージャ実行中の状態)
  */
 interface ExecutionContext {
     procedure: Procedure | null; // nullの場合はmain、またはif文などのブロック
     stmts: Stmt[];
     currentIndex: number;
-    args?: any[]; // 呼び出し時の引数（書き戻し用）
+    args?: Expr[]; // 呼び出し時の引数（書き戻し用）
     savedParams?: Map<string, bigint | bigint[]>;
-    ifStatement?: any; // if文の場合、exit testを評価するために保存
+    ifStatement?: IfStmt; // if文の場合、exit testを評価するために保存
     thenBranchTaken?: boolean; // if文でthenブランチを通ったかどうか
-    localStatement?: any; // local文の場合、exit時の検証に使用
-    fromStatement?: any; // from文の場合、ループ制御に使用
+    localStatement?: LocalStmt; // local文の場合、exit時の検証に使用
+    fromStatement?: FromStmt; // from文の場合、ループ制御に使用
     fromPhase?: 'do' | 'loop'; // from文のフェーズ（doブロックかloopブロックか）
 }
 
@@ -361,6 +376,7 @@ export class DebugEvaluator extends Evaluator {
     private executionHistory: ExecutionHistory;
     private isPaused: boolean = false;
     private isStopped: boolean = false;
+    private pauseRequested: boolean = false;
     private currentProcedureName: string = 'main';
     private initialized: boolean = false;
     private executionContextStack: ExecutionContext[] = [];
@@ -445,6 +461,14 @@ export class DebugEvaluator extends Evaluator {
         return this.breakpointManager.list();
     }
     
+    /**
+     * 実行の一時停止をリクエスト
+     * Continue実行中に外部から呼び出される
+     */
+    requestPause(): void {
+        this.pauseRequested = true;
+    }
+    
     // ===== ステップ実行 API =====
     
     /**
@@ -482,8 +506,6 @@ export class DebugEvaluator extends Evaluator {
                 const thenBranchTaken = context.thenBranchTaken ?? true;
                 const exitTestPassed = thenBranchTaken ? (exitTestResult !== 0n) : (exitTestResult === 0n);
                 
-                console.log(`[DEBUG] if statement: exit test = ${exitTestResult !== 0n}, expected ${thenBranchTaken ? 'true' : 'false'}, passed: ${exitTestPassed}`);
-                
                 if (!exitTestPassed) {
                     const branchName = thenBranchTaken ? 'then' : 'else';
                     const expected = thenBranchTaken ? '真' : '偽';
@@ -495,8 +517,6 @@ export class DebugEvaluator extends Evaluator {
             if (context.localStatement) {
                 const localStmt = context.localStatement;
                 const state = this.getState();
-                
-                console.log(`[DEBUG] local statement: exiting scope, validating ${localStmt.exitExprs.length} variables`);
                 
                 localStmt.exitExprs.forEach((exitExpr: any, i: number) => {
                     if (exitExpr) {
@@ -536,8 +556,6 @@ export class DebugEvaluator extends Evaluator {
                 } else if (context.fromPhase === 'loop') {
                     const exitTestResult = this.evalExprPublic(fromStmt.exitTest);
                     
-                    console.log(`[DEBUG] from statement: exit test = ${exitTestResult !== 0n}, ${exitTestResult !== 0n ? 'exiting loop' : 'continuing loop'}`);
-                    
                     if (exitTestResult === 0n) {
                         context.currentIndex = 0;
                         this.recordHistory('forward');
@@ -570,7 +588,6 @@ export class DebugEvaluator extends Evaluator {
             this.executionContextStack.pop();
             
             if (context.procedure) {
-                console.log(`[DEBUG] Exiting procedure '${context.procedure.name}'`);
                 this.cleanupProcedureCall(context);
             }
             
@@ -599,7 +616,6 @@ export class DebugEvaluator extends Evaluator {
                     
                     if (hasBreakpoint) {
                         // ブレークポイントがある場合はステップインする
-                        console.log(`[DEBUG] Stepping into procedure '${proc.name}' (has breakpoints)`);
                         this.setupProcedureCall(proc, callStmt.args);
                         context.currentIndex++;
                         
@@ -619,7 +635,6 @@ export class DebugEvaluator extends Evaluator {
                         return this.getExecutionState();
                     } else {
                         // ブレークポイントがない場合は通常実行（スキップ）
-                        console.log(`[DEBUG] Skipping procedure '${proc.name}' (no breakpoints)`);
                         this.evalStmtPublic(stmt);
                         context.currentIndex++;
                     }
@@ -639,7 +654,6 @@ export class DebugEvaluator extends Evaluator {
                     
                     if (hasBreakpoint) {
                         // ブレークポイントがある場合はステップインする
-                        console.log(`[DEBUG] Stepping into uncall '${proc.name}' (has breakpoints)`);
                         this.setupProcedureCall(proc, uncallStmt.args);
                         context.currentIndex++;
                         
@@ -658,7 +672,6 @@ export class DebugEvaluator extends Evaluator {
                         return this.getExecutionState();
                     } else {
                         // ブレークポイントがない場合は通常実行（スキップ）
-                        console.log(`[DEBUG] Skipping uncall '${proc.name}' (no breakpoints)`);
                         this.evalStmtPublic(stmt);
                         context.currentIndex++;
                     }
@@ -671,8 +684,6 @@ export class DebugEvaluator extends Evaluator {
                 const testResult = this.evalExprPublic(ifStmt.entryTest);
                 const thenBranchTaken = testResult !== 0n;
                 const blockToExecute = thenBranchTaken ? ifStmt.thenBlock : ifStmt.elseBlock;
-                
-                console.log(`[DEBUG] if statement: entry test = ${testResult !== 0n}, taking ${thenBranchTaken ? 'then' : 'else'} branch`);
                 
                 context.currentIndex++;
                 const newContext: ExecutionContext = {
@@ -692,7 +703,6 @@ export class DebugEvaluator extends Evaluator {
                 return this.getExecutionState();
             } else if (stmt.kind === 'local') {
                 const localStmt = stmt as any;
-                console.log(`[DEBUG] local statement: entering scope with ${localStmt.decls.length} variables`);
                 
                 context.currentIndex++;
                 
@@ -729,8 +739,6 @@ export class DebugEvaluator extends Evaluator {
             } else if (stmt.kind === 'from') {
                 const fromStmt = stmt as any;
                 const entryTestResult = this.evalExprPublic(fromStmt.entryTest);
-                
-                console.log(`[DEBUG] from statement: entry test = ${entryTestResult !== 0n}`);
                 
                 if (entryTestResult !== 0n) {
                     const newContext: ExecutionContext = {
@@ -815,8 +823,76 @@ export class DebugEvaluator extends Evaluator {
         }
         
         this.isPaused = false;
+        this.pauseRequested = false;
         
-        while (!this.isStopped && !this.isPaused) {
+        while (!this.isStopped && !this.isPaused && !this.pauseRequested) {
+            this.stepForwardDebug();
+        }
+        
+        // pauseRequestedで停止した場合
+        if (this.pauseRequested) {
+            this.isPaused = true;
+            this.pauseRequested = false;
+        }
+        
+        return this.getExecutionState();
+    }
+    
+    /**
+     * Step In: プロシージャ呼び出しに必ず入る
+     */
+    stepInDebug(): DebugExecutionState {
+        if (!this.initialized) {
+            this.initialize();
+        }
+        
+        if (this.isStopped) {
+            return this.getExecutionState();
+        }
+        
+        this.isPaused = false;
+        
+        // 現在の文を取得
+        const stmt = this.getCurrentStatement();
+        
+        if (stmt && (stmt.kind === 'call' || stmt.kind === 'uncall')) {
+            // プロシージャ呼び出しの場合、一時的にブレークポイントチェックを無効化して
+            // 必ず中に入る
+            const originalCheckBreakpoint = this.checkBreakpoint.bind(this);
+            this.checkBreakpoint = () => false;
+            
+            // 1ステップ実行してプロシージャに入る
+            this.stepForwardDebug();
+            
+            // ブレークポイントチェックを復元
+            this.checkBreakpoint = originalCheckBreakpoint;
+        } else {
+            // プロシージャ呼び出しでない場合は通常のステップ
+            this.stepForwardDebug();
+        }
+        
+        return this.getExecutionState();
+    }
+    
+    /**
+     * Step Out: 現在のプロシージャから抜けるまで実行
+     */
+    stepOutDebug(): DebugExecutionState {
+        if (!this.initialized) {
+            throw new Error('プログラムがまだ初期化されていません');
+        }
+        
+        if (this.isStopped) {
+            return this.getExecutionState();
+        }
+        
+        this.isPaused = false;
+        
+        // 現在のコールスタック深さを記録
+        const initialDepth = this.executionContextStack.length;
+        
+        // コールスタックが浅くなるまで実行
+        while (!this.isStopped && this.executionContextStack.length >= initialDepth) {
             this.stepForwardDebug();
         }
         
@@ -832,10 +908,17 @@ export class DebugEvaluator extends Evaluator {
         }
         
         this.isPaused = false;
+        this.pauseRequested = false;
         
         // 履歴がある限り逆方向に実行
-        while (this.executionHistory.getCurrentIndex() > 0 && !this.isPaused) {
+        while (this.executionHistory.getCurrentIndex() > 0 && !this.isPaused && !this.pauseRequested) {
             this.stepBackwardDebug();
+        }
+        
+        // pauseRequestedで停止した場合
+        if (this.pauseRequested) {
+            this.isPaused = true;
+            this.pauseRequested = false;
         }
         
         return this.getExecutionState();
@@ -1033,8 +1116,6 @@ export class DebugEvaluator extends Evaluator {
                 };
             }
         });
-        
-        console.log('[DEBUG] State restored, context stack depth:', this.executionContextStack.length);
     }
     
     /**

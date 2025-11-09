@@ -16,6 +16,24 @@ import { DebugProtocol } from '@vscode/debugprotocol';
 import { JanusDebugSession } from './debugSession';
 import * as path from 'path';
 
+/**
+ * エラーコード定義
+ */
+const enum ErrorCode {
+    LAUNCH_ERROR = 1001,
+    NO_SESSION = 1002,
+    EVAL_ERROR = 1003,
+    STEP_BACK_ERROR = 1004,
+    REVERSE_CONTINUE_ERROR = 1005
+}
+
+/**
+ * 変数値をデバッガ表示用にフォーマット
+ */
+function formatVariableValue(value: bigint | bigint[]): string {
+    return Array.isArray(value) ? `[${value.join(', ')}]` : String(value);
+}
+
 export class JanusDebugAdapterDescriptorFactory implements vscode.DebugAdapterDescriptorFactory {
     createDebugAdapterDescriptor(
         session: vscode.DebugSession,
@@ -55,6 +73,7 @@ export class JanusDebugAdapter extends LoggingDebugSession {
         response.body.supportsStepBack = true;
         (response.body as any).supportsStepIn = true;
         (response.body as any).supportsStepOut = true;
+        (response.body as any).supportsPauseRequest = true;
         
         this.sendResponse(response);
         this.sendEvent(new InitializedEvent());
@@ -88,7 +107,7 @@ export class JanusDebugAdapter extends LoggingDebugSession {
             }
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            this.sendErrorResponse(response, { id: 1001, format: `Error: ${message}` });
+            this.sendErrorResponse(response, { id: ErrorCode.LAUNCH_ERROR, format: `Error: ${message}` });
         }
     }
 
@@ -150,7 +169,29 @@ export class JanusDebugAdapter extends LoggingDebugSession {
                 path.basename(this._debugSession.getProgramPath()),
                 this._debugSession.getProgramPath()
             );
-            stackFrames.push(new StackFrame(0, state.procedure, source, state.line, 0));
+            
+            // 現在のフレーム（最上位）
+            stackFrames.push(new StackFrame(
+                0, 
+                state.procedure, 
+                source, 
+                state.line, 
+                0
+            ));
+            
+            // コールスタックの残りのフレーム
+            if (state.callStack && state.callStack.length > 0) {
+                for (let i = 0; i < state.callStack.length; i++) {
+                    const frame = state.callStack[i];
+                    stackFrames.push(new StackFrame(
+                        i + 1,
+                        frame.procedure,
+                        source,
+                        frame.line,
+                        0
+                    ));
+                }
+            }
         }
 
         response.body = { stackFrames: stackFrames, totalFrames: stackFrames.length };
@@ -181,18 +222,50 @@ export class JanusDebugAdapter extends LoggingDebugSession {
             return;
         }
 
-        const scopeName = this._variableHandles.get(args.variablesReference);
+        const ref = this._variableHandles.get(args.variablesReference);
         const state = this._debugSession.getExecutionState();
 
-        if (state && scopeName) {
-            const vars = scopeName === 'local' ? state.variables.local : state.variables.global;
-            
-            for (const [name, value] of Object.entries(vars)) {
-                variables.push({
-                    name: name,
-                    value: Array.isArray(value) ? `[${value.join(', ')}]` : String(value),
-                    variablesReference: 0
-                });
+        if (state && ref) {
+            // スコープ名の場合（'local' または 'global'）
+            if (ref === 'local' || ref === 'global') {
+                const vars = ref === 'local' ? state.variables.local : state.variables.global;
+                
+                for (const [name, value] of Object.entries(vars)) {
+                    if (Array.isArray(value)) {
+                        // 配列の場合は展開可能にする
+                        variables.push({
+                            name: name,
+                            value: `Array(${value.length})`,
+                            variablesReference: this._variableHandles.create(`${ref}.${name}`),
+                            indexedVariables: value.length
+                        });
+                    } else {
+                        // 単純な値の場合
+                        variables.push({
+                            name: name,
+                            value: String(value),
+                            variablesReference: 0
+                        });
+                    }
+                }
+            } else {
+                // 配列要素の展開（'local.arr' や 'global.matrix' など）
+                const parts = ref.split('.');
+                const scopeName = parts[0] as 'local' | 'global';
+                const varName = parts[1];
+                
+                const vars = scopeName === 'local' ? state.variables.local : state.variables.global;
+                const arrayValue = vars[varName];
+                
+                if (Array.isArray(arrayValue)) {
+                    arrayValue.forEach((element, index) => {
+                        variables.push({
+                            name: `[${index}]`,
+                            value: String(element),
+                            variablesReference: 0
+                        });
+                    });
+                }
             }
         }
 
@@ -265,7 +338,7 @@ export class JanusDebugAdapter extends LoggingDebugSession {
             this.sendResponse(response);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            this.sendErrorResponse(response, { id: 1004, format: `Step back error: ${message}` });
+            this.sendErrorResponse(response, { id: ErrorCode.REVERSE_CONTINUE_ERROR, format: `Error: ${message}` });
         }
     }
 
@@ -292,7 +365,7 @@ export class JanusDebugAdapter extends LoggingDebugSession {
             this.sendResponse(response);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            this.sendErrorResponse(response, { id: 1005, format: `Reverse continue error: ${message}` });
+            this.sendErrorResponse(response, { id: ErrorCode.STEP_BACK_ERROR, format: `Error: ${message}` });
         }
     }
 
@@ -300,16 +373,60 @@ export class JanusDebugAdapter extends LoggingDebugSession {
         response: DebugProtocol.StepInResponse,
         args: DebugProtocol.StepInArguments
     ): void {
-        // Janusには関数呼び出しがないため、Step Inは通常のステップと同じ
-        this.nextRequest(response, args);
+        if (!this._debugSession) {
+            this.sendResponse(response);
+            return;
+        }
+
+        // Step In: プロシージャ呼び出しがあれば中に入る、なければ通常のステップ
+        const result = this._debugSession.stepIn();
+        
+        if (result.stopped) {
+            this.sendEvent(new StoppedEvent(result.reason || 'step', JanusDebugAdapter.THREAD_ID));
+        } else if (result.terminated) {
+            this.outputFinalState();
+            this.sendEvent(new TerminatedEvent());
+        }
+
+        this.sendResponse(response);
     }
 
     protected stepOutRequest(
         response: DebugProtocol.StepOutResponse,
         args: DebugProtocol.StepOutArguments
     ): void {
-        // Janusには関数呼び出しがないため、Step Outは通常のステップと同じ
-        this.nextRequest(response, args);
+        if (!this._debugSession) {
+            this.sendResponse(response);
+            return;
+        }
+
+        // Step Out: 現在のプロシージャから抜けるまで実行
+        const result = this._debugSession.stepOut();
+        
+        if (result.stopped) {
+            this.sendEvent(new StoppedEvent(result.reason || 'step', JanusDebugAdapter.THREAD_ID));
+        } else if (result.terminated) {
+            this.outputFinalState();
+            this.sendEvent(new TerminatedEvent());
+        }
+
+        this.sendResponse(response);
+    }
+
+    protected pauseRequest(
+        response: DebugProtocol.PauseResponse,
+        args: DebugProtocol.PauseArguments
+    ): void {
+        if (!this._debugSession) {
+            this.sendResponse(response);
+            return;
+        }
+
+        // Pause: Continue実行中に一時停止をリクエスト
+        this._debugSession.pause();
+        
+        // 次のステップで停止イベントが送られる
+        this.sendResponse(response);
     }
 
     protected evaluateRequest(
@@ -317,7 +434,7 @@ export class JanusDebugAdapter extends LoggingDebugSession {
         args: DebugProtocol.EvaluateArguments
     ): void {
         if (!this._debugSession) {
-            this.sendErrorResponse(response, { id: 1002, format: 'No session' });
+            this.sendErrorResponse(response, { id: ErrorCode.NO_SESSION, format: 'No session' });
             return;
         }
 

@@ -83,5 +83,5 @@ procedure main()
     // テスト5: nested_ops (複雑なネスト)
     result += 0
     call nested_ops(result)  // result=41のまま (x>0なのでループ実行)
-    
+
     show(a, b, result)

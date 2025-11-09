@@ -7,4 +7,5 @@ procedure main()
     x += 5
     y += 3
     call add(x, y)
+    call add(x, y)
     show(x, y)

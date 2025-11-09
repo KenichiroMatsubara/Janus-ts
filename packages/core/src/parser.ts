@@ -359,13 +359,7 @@ export class Parser {
             // do ... loop ... until, do ... until, loop ... until のいずれか
             if (this.match('KEYWORD', 'do')) {
                 // doブロックをパースする際、'loop'または'until'をターミネーターとする
-                // ただし、ネストしたfrom文の'do'は終端ではない
-                const stmts: Stmt[] = [];
-                while (!this.isAtEnd() && 
-                       !(this.check('KEYWORD', 'loop') || this.check('KEYWORD', 'until'))) {
-                    stmts.push(this.parseStatement());
-                }
-                doBlock = stmts;
+                doBlock = this.parseBlock(['loop', 'until']);
                 
                 if (this.match('KEYWORD', 'loop')) {
                     // do ... loop ... until
