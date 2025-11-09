@@ -106,14 +106,26 @@ export class JanusDebugAdapter extends LoggingDebugSession {
         const requestedFilePath = args.source?.path;
         const debuggingFilePath = this._debugSession.getProgramPath();
         
-        // 現在デバッグ中のファイルと一致するかチェック
+        console.log('=== setBreakPointsRequest ===');
+        console.log('Requested file:', requestedFilePath);
+        console.log('Debugging file:', debuggingFilePath);
+        console.log('Requested lines:', clientLines);
+        
+        // 現在デバッグ中のファイルと一致するかチェック（大文字小文字を無視）
         const isCurrentFile = !!(requestedFilePath && debuggingFilePath && 
-            path.resolve(requestedFilePath) === path.resolve(debuggingFilePath));
+            path.resolve(requestedFilePath).toLowerCase() === path.resolve(debuggingFilePath).toLowerCase());
+        
+        console.log('Is current file:', isCurrentFile);
+        console.log('Resolved requested:', requestedFilePath ? path.resolve(requestedFilePath) : 'null');
+        console.log('Resolved debugging:', debuggingFilePath ? path.resolve(debuggingFilePath) : 'null');
 
         // 現在のファイルのブレークポイントのみを設定
         const breakpoints: Breakpoint[] = clientLines.map(line => {
             if (isCurrentFile) {
+                console.log('Setting breakpoint at line:', line);
                 this._debugSession!.setBreakpoint(line);
+            } else {
+                console.log('Ignoring breakpoint at line:', line, '(not current file)');
             }
             return new Breakpoint(isCurrentFile, line);
         });
