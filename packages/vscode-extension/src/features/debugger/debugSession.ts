@@ -16,6 +16,9 @@ export interface StepResult {
     stopped: boolean;
     terminated: boolean;
     reason?: string;
+    assertionFailed?: boolean;
+    assertionMessage?: string;
+    assertionLine?: number;
 }
 
 export class JanusDebugSession {
@@ -29,13 +32,27 @@ export class JanusDebugSession {
     }
 
     async start(): Promise<void> {
+        console.log('='.repeat(80));
+        console.log('🔧 デバッグセッション開始');
+        console.log('📁 実行ファイル:', this._programPath);
+        console.log('='.repeat(80));
+        
         try {
             const source = readFileSync(this._programPath, 'utf-8');
+            console.log('📄 ファイル内容:');
+            console.log('---');
+            console.log(source);
+            console.log('---');
+            
             this._program = parseJanus(source);
             this._evaluator = new DebugEvaluator(this._program);
             this._evaluator.initialize();
             this._isRunning = true;
+            
+            console.log('✅ デバッグセッション準備完了');
+            console.log('='.repeat(80));
         } catch (error) {
+            console.log('❌ デバッグセッション開始エラー:', error);
             throw error;
         }
     }
@@ -53,14 +70,37 @@ export class JanusDebugSession {
     }
 
     stepForward(): StepResult {
+        console.log('[VSCode] stepForward() 呼び出し');
         if (!this._evaluator || !this._isRunning) {
+            console.log('[VSCode] evaluator がないか実行中ではありません');
             return { stopped: true, terminated: true };
         }
         const state = this._evaluator.stepForwardDebug();
+        console.log('[VSCode] stepForwardDebug() 実行後の状態:', state);
+        
+        // アサーション失敗チェック
+        const assertionInfo = this._evaluator.getAssertionFailureInfo();
+        console.log('[VSCode] アサーション失敗情報:', assertionInfo);
+        if (assertionInfo) {
+            console.log('[VSCode] ❌ アサーション失敗を検出!');
+            const result = {
+                stopped: true,
+                terminated: false,  // 失敗したが終了ではない
+                reason: 'assertion failed',
+                assertionFailed: true,
+                assertionMessage: assertionInfo.message,
+                assertionLine: assertionInfo.line
+            };
+            console.log('[VSCode] 返す結果:', result);
+            return result;
+        }
+        
         if (state.isStopped) {
             this._isRunning = false;
+            console.log('[VSCode] プログラム終了');
             return { stopped: false, terminated: true };
         }
+        console.log('[VSCode] 通常のステップ完了');
         return { stopped: true, terminated: false, reason: state.isPaused ? 'breakpoint' : 'step' };
     }
 
@@ -69,6 +109,20 @@ export class JanusDebugSession {
             return { stopped: true, terminated: true };
         }
         const state = this._evaluator.stepBackwardDebug();
+        
+        // アサーション失敗チェック
+        const assertionInfo = this._evaluator.getAssertionFailureInfo();
+        if (assertionInfo) {
+            return {
+                stopped: true,
+                terminated: false,  // 失敗したが終了ではない
+                reason: 'assertion failed',
+                assertionFailed: true,
+                assertionMessage: assertionInfo.message,
+                assertionLine: assertionInfo.line
+            };
+        }
+        
         if (state.isStopped) {
             this._isRunning = false;
             return { stopped: false, terminated: true };
@@ -82,6 +136,20 @@ export class JanusDebugSession {
         }
         // Step Inは常にプロシージャに入る（スマートステップインとは異なる）
         const state = this._evaluator.stepInDebug();
+        
+        // アサーション失敗チェック
+        const assertionInfo = this._evaluator.getAssertionFailureInfo();
+        if (assertionInfo) {
+            return {
+                stopped: true,
+                terminated: false,  // 失敗したが終了ではない
+                reason: 'assertion failed',
+                assertionFailed: true,
+                assertionMessage: assertionInfo.message,
+                assertionLine: assertionInfo.line
+            };
+        }
+        
         if (state.isStopped) {
             this._isRunning = false;
             return { stopped: false, terminated: true };
@@ -95,6 +163,20 @@ export class JanusDebugSession {
         }
         // 現在のプロシージャから抜けるまで実行
         const state = this._evaluator.stepOutDebug();
+        
+        // アサーション失敗チェック
+        const assertionInfo = this._evaluator.getAssertionFailureInfo();
+        if (assertionInfo) {
+            return {
+                stopped: true,
+                terminated: false,  // 失敗したが終了ではない
+                reason: 'assertion failed',
+                assertionFailed: true,
+                assertionMessage: assertionInfo.message,
+                assertionLine: assertionInfo.line
+            };
+        }
+        
         if (state.isStopped) {
             this._isRunning = false;
             return { stopped: false, terminated: true };
@@ -107,6 +189,20 @@ export class JanusDebugSession {
             return { stopped: true, terminated: true };
         }
         const state = this._evaluator.continueExecution();
+        
+        // アサーション失敗チェック
+        const assertionInfo = this._evaluator.getAssertionFailureInfo();
+        if (assertionInfo) {
+            return {
+                stopped: true,
+                terminated: false,  // 失敗したが終了ではない
+                reason: 'assertion failed',
+                assertionFailed: true,
+                assertionMessage: assertionInfo.message,
+                assertionLine: assertionInfo.line
+            };
+        }
+        
         if (state.isStopped) {
             this._isRunning = false;
             return { stopped: false, terminated: true };
@@ -119,6 +215,20 @@ export class JanusDebugSession {
             return { stopped: true, terminated: true };
         }
         const state = this._evaluator.reverseContinue();
+        
+        // アサーション失敗チェック
+        const assertionInfo = this._evaluator.getAssertionFailureInfo();
+        if (assertionInfo) {
+            return {
+                stopped: true,
+                terminated: false,  // 失敗したが終了ではない
+                reason: 'assertion failed',
+                assertionFailed: true,
+                assertionMessage: assertionInfo.message,
+                assertionLine: assertionInfo.line
+            };
+        }
+        
         if (state.isStopped) {
             this._isRunning = false;
             return { stopped: false, terminated: true };

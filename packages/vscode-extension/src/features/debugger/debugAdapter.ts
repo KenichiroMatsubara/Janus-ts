@@ -284,7 +284,14 @@ export class JanusDebugAdapter extends LoggingDebugSession {
 
         const result = this._debugSession.continue();
         
-        if (result.stopped) {
+        if (result.assertionFailed) {
+            // アサーション失敗メッセージを出力
+            this.sendEvent(new OutputEvent(
+                `\n❌ アサーション失敗 (行 ${result.assertionLine}): ${result.assertionMessage}\n`,
+                'stderr'
+            ));
+            this.sendEvent(new StoppedEvent('exception', JanusDebugAdapter.THREAD_ID, result.assertionMessage));
+        } else if (result.stopped) {
             this.sendEvent(new StoppedEvent(result.reason || 'breakpoint', JanusDebugAdapter.THREAD_ID));
         } else if (result.terminated) {
             this.outputFinalState();
@@ -299,17 +306,29 @@ export class JanusDebugAdapter extends LoggingDebugSession {
         response: DebugProtocol.NextResponse,
         args: DebugProtocol.NextArguments
     ): void {
+        console.log('[Adapter] nextRequest() 呼び出し');
         if (!this._debugSession) {
             this.sendResponse(response);
             return;
         }
 
         const result = this._debugSession.stepForward();
+        console.log('[Adapter] stepForward() の結果:', result);
         
-        if (result.terminated) {
+        if (result.assertionFailed) {
+            console.log('[Adapter] ❌ アサーション失敗を検出 - 例外イベント送信');
+            // アサーション失敗メッセージを出力
+            this.sendEvent(new OutputEvent(
+                `\n❌ アサーション失敗 (行 ${result.assertionLine}): ${result.assertionMessage}\n`,
+                'stderr'
+            ));
+            this.sendEvent(new StoppedEvent('exception', JanusDebugAdapter.THREAD_ID, result.assertionMessage));
+        } else if (result.terminated) {
+            console.log('[Adapter] プログラム終了イベント送信');
             this.outputFinalState();
             this.sendEvent(new TerminatedEvent());
         } else {
+            console.log('[Adapter] ステップ停止イベント送信');
             this.sendEvent(new StoppedEvent('step', JanusDebugAdapter.THREAD_ID));
         }
 
@@ -328,7 +347,14 @@ export class JanusDebugAdapter extends LoggingDebugSession {
         try {
             const result = this._debugSession.stepBackward();
             
-            if (result.terminated) {
+            if (result.assertionFailed) {
+                // アサーション失敗メッセージを出力
+                this.sendEvent(new OutputEvent(
+                    `\n❌ アサーション失敗 (行 ${result.assertionLine}): ${result.assertionMessage}\n`,
+                    'stderr'
+                ));
+                this.sendEvent(new StoppedEvent('exception', JanusDebugAdapter.THREAD_ID, result.assertionMessage));
+            } else if (result.terminated) {
                 this.outputFinalState();
                 this.sendEvent(new TerminatedEvent());
             } else {
@@ -354,7 +380,14 @@ export class JanusDebugAdapter extends LoggingDebugSession {
         try {
             const result = this._debugSession.reverseContinue();
             
-            if (result.stopped) {
+            if (result.assertionFailed) {
+                // アサーション失敗メッセージを出力
+                this.sendEvent(new OutputEvent(
+                    `\n❌ アサーション失敗 (行 ${result.assertionLine}): ${result.assertionMessage}\n`,
+                    'stderr'
+                ));
+                this.sendEvent(new StoppedEvent('exception', JanusDebugAdapter.THREAD_ID, result.assertionMessage));
+            } else if (result.stopped) {
                 this.sendEvent(new StoppedEvent(result.reason || 'breakpoint', JanusDebugAdapter.THREAD_ID));
             } else if (result.terminated) {
                 this.outputFinalState();
@@ -381,7 +414,14 @@ export class JanusDebugAdapter extends LoggingDebugSession {
         // Step In: プロシージャ呼び出しがあれば中に入る、なければ通常のステップ
         const result = this._debugSession.stepIn();
         
-        if (result.stopped) {
+        if (result.assertionFailed) {
+            // アサーション失敗メッセージを出力
+            this.sendEvent(new OutputEvent(
+                `\n❌ アサーション失敗 (行 ${result.assertionLine}): ${result.assertionMessage}\n`,
+                'stderr'
+            ));
+            this.sendEvent(new StoppedEvent('exception', JanusDebugAdapter.THREAD_ID, result.assertionMessage));
+        } else if (result.stopped) {
             this.sendEvent(new StoppedEvent(result.reason || 'step', JanusDebugAdapter.THREAD_ID));
         } else if (result.terminated) {
             this.outputFinalState();
@@ -403,7 +443,14 @@ export class JanusDebugAdapter extends LoggingDebugSession {
         // Step Out: 現在のプロシージャから抜けるまで実行
         const result = this._debugSession.stepOut();
         
-        if (result.stopped) {
+        if (result.assertionFailed) {
+            // アサーション失敗メッセージを出力
+            this.sendEvent(new OutputEvent(
+                `\n❌ アサーション失敗 (行 ${result.assertionLine}): ${result.assertionMessage}\n`,
+                'stderr'
+            ));
+            this.sendEvent(new StoppedEvent('exception', JanusDebugAdapter.THREAD_ID, result.assertionMessage));
+        } else if (result.stopped) {
             this.sendEvent(new StoppedEvent(result.reason || 'step', JanusDebugAdapter.THREAD_ID));
         } else if (result.terminated) {
             this.outputFinalState();

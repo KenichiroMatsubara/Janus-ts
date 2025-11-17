@@ -399,7 +399,7 @@ export class Evaluator {
                 // thenブランチの後、E2も真でなければならない
                 const exitCond = this.evalExpr(stmt.exitTest);
                 if (exitCond === 0n) {
-                    throw new Error(`if文の出口条件が失敗: thenブランチの後、出口条件が偽です`);
+                    throw new Error(`fiアサーション失敗 (line ${stmt.line}): thenブランチの後、exit testが偽です`);
                 }
             } else {
                 // E1が偽: elseブランチを実行
@@ -408,7 +408,7 @@ export class Evaluator {
                 // elseブランチの後、E2も偽でなければならない
                 const exitCond = this.evalExpr(stmt.exitTest);
                 if (exitCond !== 0n) {
-                    throw new Error(`if文の出口条件が失敗: elseブランチの後、出口条件が真です`);
+                    throw new Error(`fiアサーション失敗 (line ${stmt.line}): elseブランチの後、exit testが真です`);
                 }
             }
         } else {
@@ -422,7 +422,7 @@ export class Evaluator {
                 // 逆実行後、E1も真でなければならない
                 const entryCond = this.evalExpr(stmt.entryTest);
                 if (entryCond === 0n) {
-                    throw new Error(`if文の逆実行: thenブランチの逆実行後、入口条件が偽です`);
+                    throw new Error(`ifアサーション失敗 (line ${stmt.line}): thenブランチの逆実行後、entry testが偽です`);
                 }
             } else {
                 // E2が偽: elseブランチを逆実行
@@ -431,7 +431,7 @@ export class Evaluator {
                 // 逆実行後、E1も偽でなければならない
                 const entryCond = this.evalExpr(stmt.entryTest);
                 if (entryCond !== 0n) {
-                    throw new Error(`if文の逆実行: elseブランチの逆実行後、入口条件が真です`);
+                    throw new Error(`ifアサーション失敗 (line ${stmt.line}): elseブランチの逆実行後、entry testが真です`);
                 }
             }
         }
@@ -449,7 +449,7 @@ export class Evaluator {
             // エントリ条件のアサーション
             const entryCond = this.evalExpr(stmt.entryTest);
             if (entryCond === 0n) {
-                throw new Error('from文のエントリ条件が失敗しました');
+                throw new Error(`fromアサーション失敗 (line ${stmt.line}): entry testが偽です`);
             }
 
             // doブロックを一度実行
@@ -469,7 +469,7 @@ export class Evaluator {
             // 出口条件のアサーション（e2）
             const exitCond = this.evalExpr(stmt.exitTest);
             if (exitCond === 0n) {
-                throw new Error('from文の逆実行: 出口条件が失敗しました');
+                throw new Error(`untilアサーション失敗 (line ${stmt.line}): exit testが偽です`);
             }
 
             // doブロックを逆実行（s1^-1）
@@ -929,8 +929,7 @@ export class Evaluator {
                 const expectedValue = this.evalExpr(stmt.exitExprs[i]!);
                 const actualValue = this.getVar(decl.name);
                 if (typeof actualValue === 'bigint' && actualValue !== expectedValue) {
-                    // 任意精度整数でもアサーション失敗時は警告
-                    console.warn(`警告: delocal ${decl.name} = ${expectedValue}のアサーション失敗: 実際の値は ${actualValue}`);
+                    throw new Error(`delocalアサーション失敗 (line ${stmt.line}): ${decl.name} = ${expectedValue} を期待したが実際の値は ${actualValue}`);
                 }
             }
         });

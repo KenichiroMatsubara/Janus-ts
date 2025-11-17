@@ -360,6 +360,17 @@ export class ExecutionHistory {
     }
     
     /**
+     * 最後の履歴エントリを削除
+     * アサーション失敗時に使用
+     */
+    removeLast(): void {
+        if (this.entries.length > 0 && this.currentIndex === this.entries.length - 1) {
+            this.entries.pop();
+            this.currentIndex--;
+        }
+    }
+    
+    /**
      * すべての履歴を取得
      */
     getAll(): ExecutionHistoryEntry[] {
@@ -371,6 +382,16 @@ export class ExecutionHistory {
  * デバッグ評価器
  * 通常のEvaluatorを拡張し、デバッグ機能を追加
  */
+/**
+ * アサーション失敗情報
+ */
+export interface AssertionFailureInfo {
+    line: number;
+    message: string;
+    procedure: string;
+    direction: Direction;
+}
+
 export class DebugEvaluator extends Evaluator {
     private breakpointManager: BreakpointManager;
     private executionHistory: ExecutionHistory;
@@ -380,6 +401,8 @@ export class DebugEvaluator extends Evaluator {
     private currentProcedureName: string = 'main';
     private initialized: boolean = false;
     private executionContextStack: ExecutionContext[] = [];
+    private assertionFailed: boolean = false;
+    private assertionFailureInfo: AssertionFailureInfo | null = null;
     
     constructor(program: Program) {
         super(program);
@@ -475,16 +498,27 @@ export class DebugEvaluator extends Evaluator {
      * 1ステップ順方向に実行（デバッガー用）
      */
     stepForwardDebug(): DebugExecutionState {
+        console.log('[DEBUG] === stepForwardDebug() 開始 ===');
+        
         if (!this.initialized) {
+            console.log('[DEBUG] 初期化実行');
             this.initialize();
         }
         
         if (this.isStopped) {
+            console.log('[DEBUG] プログラムは既に停止しています');
             return this.getExecutionState();
         }
         
         // 一時停止状態を解除
         this.isPaused = false;
+        
+        // アサーション失敗フラグをクリア（次のステップに進む）
+        if (this.assertionFailed) {
+            console.log('[DEBUG] アサーション失敗フラグをクリア');
+            this.assertionFailed = false;
+            this.assertionFailureInfo = null;
+        }
         
         // 実行コンテキストスタックが空なら終了
         if (this.executionContextStack.length === 0) {
@@ -492,13 +526,19 @@ export class DebugEvaluator extends Evaluator {
             return this.getExecutionState();
         }
         
-        // 1ステップ実行（try-catchで全体を囲む）
-        try {
-            // 現在のコンテキストを取得
-            let context = this.executionContextStack[this.executionContextStack.length - 1];
+        // 1ステップ実行
+        let context = this.executionContextStack[this.executionContextStack.length - 1];
+        
+        // 現在のコンテキストで実行可能なステートメントがあるかチェック
+        while (context.currentIndex >= context.stmts.length) {
+            console.log('[DEBUG] 💡 コンテキスト終了チェック: currentIndex=', context.currentIndex, 'stmts.length=', context.stmts.length);
+            console.log('[DEBUG] コンテキスト情報:', {
+                hasIfStatement: !!context.ifStatement,
+                hasLocalStatement: !!context.localStatement,
+                hasFromStatement: !!context.fromStatement,
+                hasProcedure: !!context.procedure
+            });
             
-            // 現在のコンテキストで実行可能なステートメントがあるかチェック
-            while (context.currentIndex >= context.stmts.length) {
             // if文のブロックが終了した場合、exit testを評価
             if (context.ifStatement) {
                 const ifStmt = context.ifStatement;
@@ -509,27 +549,62 @@ export class DebugEvaluator extends Evaluator {
                 if (!exitTestPassed) {
                     const branchName = thenBranchTaken ? 'then' : 'else';
                     const expected = thenBranchTaken ? '真' : '偽';
-                    throw new Error(`if文のexit testが失敗しました (line ${ifStmt.line}): ${branchName}ブランチを通ったが、exit testが${expected}ではありません`);
+                    console.log('[DEBUG] ⚠️ if文のexit testアサーション失敗を検出!');
+                    
+                    // アサーション失敗情報を設定
+                    this.assertionFailed = true;
+                    this.assertionFailureInfo = {
+                        line: ifStmt.line || 0,
+                        message: `if文のexit testが失敗しました: ${branchName}ブランチを通ったが、exit testが${expected}ではありません`,
+                        procedure: this.getCurrentProcedure(),
+                        direction: this.getState().direction
+                    };
+                    
+                    console.log('[DEBUG] アサーション失敗フラグを設定して返します');
+                    return this.getExecutionState();
                 }
             }
             
             // local文のブロックが終了した場合、exit時の検証とスコープのポップ
             if (context.localStatement) {
+                console.log('[DEBUG] 🔍 local文のブロック終了を検出');
                 const localStmt = context.localStatement;
+                console.log('[DEBUG] local文の行番号:', localStmt.line);
                 const state = this.getState();
                 
-                localStmt.exitExprs.forEach((exitExpr: any, i: number) => {
+                console.log('[DEBUG] exitExprs の数:', localStmt.exitExprs.length);
+                console.log('[DEBUG] exitDecls の数:', localStmt.exitDecls.length);
+                
+                // delocal検証を実行
+                for (let i = 0; i < localStmt.exitExprs.length; i++) {
+                    const exitExpr = localStmt.exitExprs[i];
                     if (exitExpr) {
                         const exitValue = this.evalExprPublic(exitExpr);
                         const exitDecl = localStmt.exitDecls[i];
                         const currentValue = state.scopeStack[state.scopeStack.length - 1].get(exitDecl.name);
                         
+                        console.log(`[DEBUG] delocal チェック [${i}]: 変数=${exitDecl.name}, 期待値=${exitValue}, 実際の値=${currentValue}`);
+                        
                         if (currentValue !== exitValue) {
-                            throw new Error(`local文のexit検証が失敗しました (line ${localStmt.line}): ${exitDecl.name}の値が期待値と異なります`);
+                            console.log('[DEBUG] ⚠️ delocalアサーション失敗を検出!');
+                            
+                            // アサーション失敗情報を設定
+                            this.assertionFailed = true;
+                            this.assertionFailureInfo = {
+                                line: localStmt.line || 0,
+                                message: `local文のexit検証が失敗しました: ${exitDecl.name}の値が期待値${exitValue}と異なります（実際の値: ${currentValue}）`,
+                                procedure: this.getCurrentProcedure(),
+                                direction: this.getState().direction
+                            };
+                            
+                            console.log('[DEBUG] アサーション失敗フラグを設定して返します');
+                            // エラーを投げずに、そのまま実行状態を返す
+                            return this.getExecutionState();
                         }
                     }
-                });
+                }
                 
+                console.log('[DEBUG] スコープをポップします');
                 state.scopeStack.pop();
             }
             
@@ -594,6 +669,16 @@ export class DebugEvaluator extends Evaluator {
             if (this.executionContextStack.length === 0) {
                 this.isStopped = true;
                 this.recordHistory('forward');
+                return this.getExecutionState();
+            }
+            
+            // 親コンテキストに戻った時点で履歴を記録
+            // これによりlocal/if/from文から出た状態が履歴に残る
+            this.recordHistory('forward');
+            
+            // ブレークポイントチェック
+            if (!this.isStopped && this.checkBreakpoint('forward')) {
+                this.isPaused = true;
                 return this.getExecutionState();
             }
             
@@ -761,21 +846,21 @@ export class DebugEvaluator extends Evaluator {
                 return this.getExecutionState();
             } else {
                 // 通常のステートメント実行
+                console.log(`[DEBUG] 通常ステートメント実行: 行${stmt.line}, 種類=${stmt.kind}`);
                 this.evalStmtPublic(stmt);
                 context.currentIndex++;
+                console.log(`[DEBUG] currentIndex を進めました: ${context.currentIndex}`);
             }
             
             // 履歴に記録
             this.recordHistory('forward');
+            console.log(`[DEBUG] 履歴に記録 (インデックス: ${this.executionHistory.getCurrentIndex()})`);
             
             // ブレークポイント判定（次のステートメントが有効な場合のみ）
             if (context.currentIndex < context.stmts.length && !this.isStopped && this.checkBreakpoint('forward')) {
+                console.log('[DEBUG] ブレークポイントで停止');
                 this.isPaused = true;
             }
-        } catch (error) {
-            this.isStopped = true;
-            throw error;
-        }
         
         return this.getExecutionState();
     }
@@ -786,6 +871,12 @@ export class DebugEvaluator extends Evaluator {
     stepBackwardDebug(): DebugExecutionState {
         if (!this.initialized) {
             throw new Error('プログラムがまだ初期化されていません');
+        }
+        
+        // アサーション失敗フラグをクリア（逆ステップで前の状態に戻る）
+        if (this.assertionFailed) {
+            this.assertionFailed = false;
+            this.assertionFailureInfo = null;
         }
         
         // 履歴を1つ戻す
@@ -824,6 +915,12 @@ export class DebugEvaluator extends Evaluator {
         
         this.isPaused = false;
         this.pauseRequested = false;
+        
+        // アサーション失敗フラグをクリア（継続実行）
+        if (this.assertionFailed) {
+            this.assertionFailed = false;
+            this.assertionFailureInfo = null;
+        }
         
         while (!this.isStopped && !this.isPaused && !this.pauseRequested) {
             this.stepForwardDebug();
@@ -943,6 +1040,43 @@ export class DebugEvaluator extends Evaluator {
      */
     resume(): void {
         this.isPaused = false;
+    }
+    
+    /**
+     * アサーション失敗状態かどうか
+     */
+    hasAssertionFailed(): boolean {
+        return this.assertionFailed;
+    }
+    
+    /**
+     * アサーション失敗情報を取得
+     */
+    getAssertionFailureInfo(): AssertionFailureInfo | null {
+        const info = this.assertionFailureInfo;
+        if (info) {
+            console.log('[DEBUG] getAssertionFailureInfo() が呼ばれました:', info);
+        }
+        return info;
+    }
+    
+    /**
+     * アサーション失敗状態をクリア
+     */
+    clearAssertionFailure(): void {
+        this.assertionFailed = false;
+        this.assertionFailureInfo = null;
+    }
+    
+    /**
+     * エラーメッセージがアサーション失敗を示すかチェック
+     */
+    private isAssertionError(message: string): boolean {
+        return message.includes('アサーション失敗') ||
+               message.includes('assertion') ||
+               message.includes('fi') ||
+               message.includes('until') ||
+               message.includes('delocal');
     }
     
     // ===== インスペクター API =====
