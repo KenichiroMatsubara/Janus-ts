@@ -1,5 +1,6 @@
 ﻿import { readFileSync } from 'fs';
-import { parseJanus, DebugEvaluator, Program } from '@janus-ts/core';
+import { parseJanus, Program } from '@janus-ts/core';
+import { StatelessDebugEvaluator } from '@janus-ts/core';
 
 export interface ExecutionState {
     line: number;
@@ -24,7 +25,7 @@ export interface StepResult {
 export class JanusDebugSession {
     private _programPath: string;
     private _program: Program | null = null;
-    private _evaluator: DebugEvaluator | null = null;
+    private _evaluator: StatelessDebugEvaluator | null = null;
     private _isRunning = false;
 
     constructor(programPath: string) {
@@ -45,7 +46,7 @@ export class JanusDebugSession {
             console.log('---');
             
             this._program = parseJanus(source);
-            this._evaluator = new DebugEvaluator(this._program);
+            this._evaluator = new StatelessDebugEvaluator(this._program);
             this._evaluator.initialize();
             this._isRunning = true;
             

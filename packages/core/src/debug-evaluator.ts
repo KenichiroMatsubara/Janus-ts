@@ -1332,7 +1332,7 @@ export class DebugEvaluator extends Evaluator {
     /**
      * プログラムを取得（保護されたアクセス用）
      */
-    private getProgram(): Program {
+    protected getProgram(): Program {
         return (this as any).program;
     }
     

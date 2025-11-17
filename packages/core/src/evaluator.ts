@@ -127,9 +127,23 @@ export class Evaluator {
     }
 
     /**
+     * 現在の状態を取得（サブクラスからアクセス可能）
+     */
+    protected getState(): EvaluatorState {
+        return this.state;
+    }
+
+    /**
+     * プログラムを取得（サブクラスからアクセス可能）
+     */
+    protected getProgram(): Program {
+        return this.program;
+    }
+
+    /**
      * 変数を検索（スコープスタックを内側から外側へ検索、最後にグローバルストア）
      */
-    private getVar(name: string): bigint | bigint[] | undefined {
+    protected getVar(name: string): bigint | bigint[] | undefined {
         // スコープスタックを内側から外側へ検索
         for (let i = this.state.scopeStack.length - 1; i >= 0; i--) {
             const scope = this.state.scopeStack[i];
@@ -144,7 +158,7 @@ export class Evaluator {
     /**
      * 変数を設定（最も内側のスコープまたはグローバルストア）
      */
-    private setVar(name: string, value: bigint | bigint[]): void {
+    protected setVar(name: string, value: bigint | bigint[]): void {
         // スコープスタックを内側から外側へ検索して、既存の変数を更新
         for (let i = this.state.scopeStack.length - 1; i >= 0; i--) {
             const scope = this.state.scopeStack[i];
@@ -221,7 +235,10 @@ export class Evaluator {
      * 
      * 特に重要: if文とfrom文の可逆性の処理
      */
-    private evalStmt(stmt: Stmt): void {
+    /**
+     * 文を実行（サブクラスからアクセス可能）
+     */
+    protected evalStmt(stmt: Stmt): void {
         switch (stmt.kind) {
             case 'skip':
                 break;
@@ -1114,7 +1131,10 @@ export class Evaluator {
     /**
      * 式を評価
      */
-    private evalExpr(expr: Expr): bigint {
+    /**
+     * 式を評価（サブクラスからアクセス可能）
+     */
+    protected evalExpr(expr: Expr): bigint {
         switch (expr.kind) {
             case 'number':
                 return expr.value;
