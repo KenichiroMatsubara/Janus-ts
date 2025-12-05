@@ -12,7 +12,6 @@ import * as fs from 'fs';
 export { Parser, parseJanus } from './parser.js';
 export { Evaluator } from './evaluator.js';
 export { DebugEvaluator, AssertionFailureInfo } from './debug-evaluator.js';
-export { StatelessDebugEvaluator } from './stateless-debug-evaluator.js';
 export { Debugger } from './debugger.js';
 export * from './ast.js';
 

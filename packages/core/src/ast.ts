@@ -81,14 +81,14 @@ export type Stmt =
     | { kind: 'skip', line?: number, column?: number }
     | { kind: 'assign', lval: Lval, op: ModOp, expr: Expr, line?: number, column?: number }
     | { kind: 'swap', lval1: Lval, lval2: Lval, line?: number, column?: number }
-    | { kind: 'if', entryTest: Expr, thenBlock: Stmt[], elseBlock: Stmt[], exitTest: Expr, line?: number, column?: number }
-    | { kind: 'from', entryTest: Expr, doBlock: Stmt[], loopBlock: Stmt[], exitTest: Expr, line?: number, column?: number }
-    | { kind: 'iterate', varName: string, start: Expr, step: Expr, end: Expr, body: Stmt[], line?: number, column?: number }
+    | { kind: 'if', entryTest: Expr, thenBlock: Stmt[], elseBlock: Stmt[], exitTest: Expr, line?: number, column?: number, thenLine?: number, elseLine?: number, fiLine?: number }
+    | { kind: 'from', entryTest: Expr, doBlock: Stmt[], loopBlock: Stmt[], exitTest: Expr, line?: number, column?: number, doLine?: number, loopLine?: number, untilLine?: number }
+    | { kind: 'iterate', varName: string, start: Expr, step: Expr, end: Expr, body: Stmt[], line?: number, column?: number, endLine?: number }
     | { kind: 'call', name: string, args: Expr[], line?: number, column?: number }
     | { kind: 'uncall', name: string, args: Expr[], line?: number, column?: number }
     | { kind: 'push', value: Lval, stack: string, line?: number, column?: number }
     | { kind: 'pop', value: Lval, stack: string, line?: number, column?: number }
-    | { kind: 'local', decls: VarDecl[], initExprs: (Expr | null)[], body: Stmt[], exitDecls: VarDecl[], exitExprs: (Expr | null)[], line?: number, column?: number }
+    | { kind: 'local', decls: VarDecl[], initExprs: (Expr | null)[], body: Stmt[], exitDecls: VarDecl[], exitExprs: (Expr | null)[], line?: number, column?: number, delocalLine?: number }
     | { kind: 'show', exprs: Expr[], line?: number, column?: number };
 
 /**

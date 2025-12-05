@@ -324,11 +324,9 @@ export class JanusDebugAdapter extends LoggingDebugSession {
             ));
             this.sendEvent(new StoppedEvent('exception', JanusDebugAdapter.THREAD_ID, result.assertionMessage));
         } else if (result.terminated) {
-            console.log('[Adapter] プログラム終了イベント送信');
             this.outputFinalState();
             this.sendEvent(new TerminatedEvent());
         } else {
-            console.log('[Adapter] ステップ停止イベント送信');
             this.sendEvent(new StoppedEvent('step', JanusDebugAdapter.THREAD_ID));
         }
 

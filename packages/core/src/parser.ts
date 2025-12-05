@@ -310,15 +310,19 @@ export class Parser {
         // if文
         if (this.match('KEYWORD', 'if')) {
             const entryTest = this.parseExpression();
+            const thenLine = this.current().line;
             this.expect('KEYWORD', 'then');
             const thenBlock = this.parseBlock(['else', 'fi']);
             let elseBlock: Stmt[] = [];
+            let elseLine: number | undefined;
             if (this.match('KEYWORD', 'else')) {
+                elseLine = this.previous().line;
                 elseBlock = this.parseBlock(['fi']);
             }
+            const fiLine = this.current().line;
             this.expect('KEYWORD', 'fi');
             const exitTest = this.parseExpression();
-            return { kind: 'if', entryTest, thenBlock, elseBlock, exitTest, line: startLine };
+            return { kind: 'if', entryTest, thenBlock, elseBlock, exitTest, line: startLine, thenLine, elseLine, fiLine };
         }
 
         // call文
@@ -355,27 +359,33 @@ export class Parser {
             
             let doBlock: Stmt[] = [];
             let loopBlock: Stmt[] = [];
+            let doLine: number | undefined;
+            let loopLine: number | undefined;
             
             // do ... loop ... until, do ... until, loop ... until のいずれか
             if (this.match('KEYWORD', 'do')) {
+                doLine = this.previous().line;
                 // doブロックをパースする際、'loop'または'until'をターミネーターとする
                 doBlock = this.parseBlock(['loop', 'until']);
                 
                 if (this.match('KEYWORD', 'loop')) {
+                    loopLine = this.previous().line;
                     // do ... loop ... until
                     loopBlock = this.parseBlock(['until']);
                 }
                 // else: do ... until (loopブロック省略)
             } else if (this.match('KEYWORD', 'loop')) {
+                loopLine = this.previous().line;
                 // loop ... until (doブロック省略)
                 loopBlock = this.parseBlock(['until']);
             } else {
                 throw new Error('from文には do または loop が必要です');
             }
             
+            const untilLine = this.current().line;
             this.expect('KEYWORD', 'until');
             const exitTest = this.parseExpression();
-            return { kind: 'from', entryTest, doBlock, loopBlock, exitTest, line: startLine };
+            return { kind: 'from', entryTest, doBlock, loopBlock, exitTest, line: startLine, doLine, loopLine, untilLine };
         }
 
         // iterate ループ: iterate int i = start by step to end ... end
@@ -389,8 +399,9 @@ export class Parser {
             this.expect('KEYWORD', 'to');
             const end = this.parseExpression();
             const body = this.parseBlock(['end']);
+            const endLine = this.current().line;
             this.expect('KEYWORD', 'end');
-            return { kind: 'iterate', varName, start, step, end, body, line: startLine };
+            return { kind: 'iterate', varName, start, step, end, body, line: startLine, endLine };
         }
 
         // local 変数宣言
@@ -409,6 +420,7 @@ export class Parser {
                 body.push(this.parseStatement());
             }
             
+            const delocalLine = this.current().line;
             this.expect('KEYWORD', 'delocal');
             const exitDecl = this.parseVarDecl();
             
@@ -425,7 +437,8 @@ export class Parser {
                 body, 
                 exitDecls: [exitDecl],
                 exitExprs: [exitExpr],
-                line: startLine
+                line: startLine,
+                delocalLine
             };
         }
 
@@ -693,6 +706,10 @@ export class Parser {
 
     private current(): Token {
         return this.tokens[this.pos] || this.tokens[this.tokens.length - 1];
+    }
+
+    private previous(): Token {
+        return this.tokens[this.pos - 1] || this.tokens[0];
     }
 
     private advance(): Token {

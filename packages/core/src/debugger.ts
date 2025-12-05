@@ -21,7 +21,7 @@ export class Debugger {
         this.program = program;
         this.evaluator = new DebugEvaluator(program);
         this.evaluator.initialize();
-        
+
         this.rl = readline.createInterface({
             input: process.stdin,
             output: process.stdout
@@ -135,7 +135,7 @@ export class Debugger {
     private stepForward(): void {
         try {
             const state = this.evaluator.stepForwardDebug();
-            
+
             if (state.isStopped) {
                 console.log('プログラムの終端に到達しました。');
             } else {
@@ -194,7 +194,7 @@ export class Debugger {
      */
     private printVariable(name: string): void {
         const varValue = this.evaluator.getVariable(name);
-        
+
         if (varValue !== null) {
             if (Array.isArray(varValue.value)) {
                 console.log(`${name} = [${varValue.value.join(', ')}] (${varValue.type})`);
@@ -213,7 +213,7 @@ export class Debugger {
         const state = this.evaluator.getExecutionState();
         const currentLine = line !== undefined ? line : state.currentLine;
         console.log(`現在の行: ${currentLine}`);
-        
+
         // 現在の文も表示
         const index = state.currentStmtIndex;
         if (index < this.program.main.body.length) {
@@ -238,7 +238,7 @@ export class Debugger {
             case 'from':
                 return `from ${this.exprToString(stmt.entryTest)} ... until ${this.exprToString(stmt.exitTest)}`;
             default:
-                return JSON.stringify(stmt);
+                return `[${stmt.kind || 'unknown'}]`;
         }
     }
 
@@ -280,27 +280,27 @@ export class Debugger {
 async function main() {
     // コマンドライン引数からファイルを読み込む
     const args = process.argv.slice(2);
-    
+
     if (args.length === 0) {
         console.error('使用法: node debugger.js <ファイル名>');
         process.exit(1);
     }
 
     const filename = args[0];
-    
+
     try {
         const fs = await import('fs');
         const source = fs.readFileSync(filename, 'utf-8');
-        
+
         console.log('Janusプログラムをパース中...');
         const program = parseJanus(source);
-        
+
         console.log('パース成功!');
         console.log();
-        
+
         const janusDebugger = new Debugger(program);
         await janusDebugger.start();
-        
+
     } catch (error) {
         console.error(`エラー: ${(error as Error).message}`);
         process.exit(1);
