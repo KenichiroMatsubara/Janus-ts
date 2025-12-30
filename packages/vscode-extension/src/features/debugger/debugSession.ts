@@ -1,6 +1,7 @@
 ﻿import { readFileSync } from 'fs';
+import * as path from 'path';
 import { parseJanus, Program } from '@janus-ts/core';
-import { DebugEvaluator } from '@janus-ts/core';
+import { DebugEvaluator, Logger } from '@janus-ts/core';
 
 export interface ExecutionState {
     line: number;
@@ -27,33 +28,61 @@ export class JanusDebugSession {
     private _program: Program | null = null;
     private _evaluator: DebugEvaluator | null = null;
     private _isRunning = false;
+    private _logger: Logger;
 
     constructor(programPath: string) {
         this._programPath = programPath;
+        const projectRoot = this.findProjectRoot(path.dirname(programPath));
+        const logDir = path.join(projectRoot, 'logs');
+
+
+        this._logger = new Logger(logDir);
+    }
+
+    private findProjectRoot(currentDir: string): string {
+        if (currentDir === path.parse(currentDir).root) {
+            // ルートまで到達したら、元のロジック（package.jsonなど）で再検索するか、あるいはdirnameを返す
+            // ここでは安全のため元の場所を返すが、再帰的にpackage.jsonを探すロジックに変えるのも手
+            return path.dirname(this._programPath);
+        }
+
+        // Gitリポジトリルートを最優先（モノレポのルートを検出するため）
+        if (require('fs').existsSync(path.join(currentDir, '.git'))) {
+            return currentDir;
+        }
+
+        // package.json はサブパッケージでヒットしてしまうため、ここでは判定に使わない
+        // これにより、packages/core ではなくルートの .git のある場所まで遡る
+
+        return this.findProjectRoot(path.dirname(currentDir));
+    }
+
+    public get logger(): Logger {
+        return this._logger;
     }
 
     async start(): Promise<void> {
-        console.log('='.repeat(80));
-        console.log('🔧 デバッグセッション開始');
-        console.log('📁 実行ファイル:', this._programPath);
-        console.log('='.repeat(80));
+        this._logger.log('='.repeat(80));
+        this._logger.log('🔧 デバッグセッション開始');
+        this._logger.log('📁 実行ファイル:', this._programPath);
+        this._logger.log('='.repeat(80));
 
         try {
             const source = readFileSync(this._programPath, 'utf-8');
-            console.log('📄 ファイル内容:');
-            console.log('---');
-            console.log(source);
-            console.log('---');
+            this._logger.log('📄 ファイル内容:');
+            this._logger.log('---');
+            this._logger.log(source);
+            this._logger.log('---');
 
             this._program = parseJanus(source);
-            this._evaluator = new DebugEvaluator(this._program);
+            this._evaluator = new DebugEvaluator(this._program, this._logger);
             this._evaluator.initialize();
             this._isRunning = true;
 
-            console.log('✅ デバッグセッション準備完了');
-            console.log('='.repeat(80));
+            this._logger.log('✅ デバッグセッション準備完了');
+            this._logger.log('='.repeat(80));
         } catch (error) {
-            console.log('❌ デバッグセッション開始エラー:', error);
+            this._logger.log('❌ デバッグセッション開始エラー:', error);
             throw error;
         }
     }
@@ -79,7 +108,7 @@ export class JanusDebugSession {
         // アサーション失敗チェック
         const assertionInfo = this._evaluator.getAssertionFailureInfo();
         if (assertionInfo) {
-            console.log('[VSCode] ❌ アサーション失敗を検出!');
+            this._logger.log('[VSCode] ❌ アサーション失敗を検出!');
             const result = {
                 stopped: true,
                 terminated: false,  // 失敗したが終了ではない

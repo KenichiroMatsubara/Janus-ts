@@ -1,7 +1,10 @@
 // プロシージャ呼び出しのデバッグテスト
+procedure inc(int val)
+    val += 1
+
 procedure add(int a, int b)
-    a += b
-    a += b
+    call inc(a)
+    call inc(b)
 
 procedure main()
     int x, y

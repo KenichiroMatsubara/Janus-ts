@@ -1,0 +1,29 @@
+// デモ用プログラム: プロシージャなしでif文とfrom文を使用
+// 1からnまでの合計を計算し、条件分岐で結果を判定
+
+procedure main()
+    int n
+    int sum
+    int i
+    int is_large
+
+    // nを10に設定
+    n += 10
+
+    // from文: 1からnまでの合計を計算
+    // sum = 1 + 2 + 3 + ... + n = n(n+1)/2 = 55
+    from i = 0 do
+        i += 1
+        sum += i
+    loop
+        skip
+    until i = n
+
+    // if文: sumが50以上なら is_large を1にする
+    if sum >= 50 then
+        is_large += 1
+    else
+        skip
+    fi is_large = 1
+
+    // 結果: n = 10, sum = 55, is_large = 1

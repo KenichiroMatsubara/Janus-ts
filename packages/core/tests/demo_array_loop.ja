@@ -1,0 +1,33 @@
+// デモ用プログラム: 可逆計算の基本（プロシージャなし）
+// 偶数・奇数の判定と配列操作
+
+procedure main()
+    int n
+    int temp
+    int is_even
+    int arr[5]
+    int idx
+
+    // nを7に設定
+    n += 7
+
+    // 偶数判定: n % 2 が 0 なら偶数
+    temp += n % 2
+
+    if temp = 0 then
+        is_even += 1
+    else
+        skip
+    fi is_even = 1
+
+    // from文: 配列に値を設定 arr[i] = i * 2
+    from idx = 0
+    do
+        arr[idx] += idx * 2
+        idx += 1
+    loop
+        skip
+    until idx = 5
+
+    // 結果: n=7, temp=1, is_even=0
+    // arr = [0, 2, 4, 6, 8]

@@ -74,7 +74,7 @@ export class JanusDebugAdapter extends LoggingDebugSession {
         (response.body as any).supportsStepIn = true;
         (response.body as any).supportsStepOut = true;
         (response.body as any).supportsPauseRequest = true;
-        
+
         this.sendResponse(response);
         this.sendEvent(new InitializedEvent());
     }
@@ -124,9 +124,9 @@ export class JanusDebugAdapter extends LoggingDebugSession {
         const clientLines = args.lines || [];
         const requestedFilePath = args.source?.path;
         const debuggingFilePath = this._debugSession.getProgramPath();
-        
+
         // 現在デバッグ中のファイルと一致するかチェック（大文字小文字を無視）
-        const isCurrentFile = !!(requestedFilePath && debuggingFilePath && 
+        const isCurrentFile = !!(requestedFilePath && debuggingFilePath &&
             path.resolve(requestedFilePath).toLowerCase() === path.resolve(debuggingFilePath).toLowerCase());
 
         // 現在のファイルのブレークポイントの場合、一度クリアしてから再設定
@@ -169,16 +169,16 @@ export class JanusDebugAdapter extends LoggingDebugSession {
                 path.basename(this._debugSession.getProgramPath()),
                 this._debugSession.getProgramPath()
             );
-            
+
             // 現在のフレーム（最上位）
             stackFrames.push(new StackFrame(
-                0, 
-                state.procedure, 
-                source, 
-                state.line, 
+                0,
+                state.procedure,
+                source,
+                state.line,
                 0
             ));
-            
+
             // コールスタックの残りのフレーム
             if (state.callStack && state.callStack.length > 0) {
                 for (let i = 0; i < state.callStack.length; i++) {
@@ -215,7 +215,7 @@ export class JanusDebugAdapter extends LoggingDebugSession {
         args: DebugProtocol.VariablesArguments
     ): void {
         const variables: DebugProtocol.Variable[] = [];
-        
+
         if (!this._debugSession) {
             response.body = { variables: variables };
             this.sendResponse(response);
@@ -229,7 +229,7 @@ export class JanusDebugAdapter extends LoggingDebugSession {
             // スコープ名の場合（'local' または 'global'）
             if (ref === 'local' || ref === 'global') {
                 const vars = ref === 'local' ? state.variables.local : state.variables.global;
-                
+
                 for (const [name, value] of Object.entries(vars)) {
                     if (Array.isArray(value)) {
                         // 配列の場合は展開可能にする
@@ -253,10 +253,10 @@ export class JanusDebugAdapter extends LoggingDebugSession {
                 const parts = ref.split('.');
                 const scopeName = parts[0] as 'local' | 'global';
                 const varName = parts[1];
-                
+
                 const vars = scopeName === 'local' ? state.variables.local : state.variables.global;
                 const arrayValue = vars[varName];
-                
+
                 if (Array.isArray(arrayValue)) {
                     arrayValue.forEach((element, index) => {
                         variables.push({
@@ -283,7 +283,7 @@ export class JanusDebugAdapter extends LoggingDebugSession {
         }
 
         const result = this._debugSession.continue();
-        
+
         if (result.assertionFailed) {
             // アサーション失敗メッセージを出力
             this.sendEvent(new OutputEvent(
@@ -306,17 +306,19 @@ export class JanusDebugAdapter extends LoggingDebugSession {
         response: DebugProtocol.NextResponse,
         args: DebugProtocol.NextArguments
     ): void {
-        console.log('[Adapter] nextRequest() 呼び出し');
+        if (this._debugSession) {
+            this._debugSession.logger.log('[Adapter] nextRequest() 呼び出し');
+        }
         if (!this._debugSession) {
             this.sendResponse(response);
             return;
         }
 
         const result = this._debugSession.stepForward();
-        console.log('[Adapter] stepForward() の結果:', result);
-        
+        this._debugSession.logger.log('[Adapter] stepForward() の結果:', result);
+
         if (result.assertionFailed) {
-            console.log('[Adapter] ❌ アサーション失敗を検出 - 例外イベント送信');
+            this._debugSession.logger.log('[Adapter] ❌ アサーション失敗を検出 - 例外イベント送信');
             // アサーション失敗メッセージを出力
             this.sendEvent(new OutputEvent(
                 `\n❌ アサーション失敗 (行 ${result.assertionLine}): ${result.assertionMessage}\n`,
@@ -344,7 +346,7 @@ export class JanusDebugAdapter extends LoggingDebugSession {
 
         try {
             const result = this._debugSession.stepBackward();
-            
+
             if (result.assertionFailed) {
                 // アサーション失敗メッセージを出力
                 this.sendEvent(new OutputEvent(
@@ -377,7 +379,7 @@ export class JanusDebugAdapter extends LoggingDebugSession {
 
         try {
             const result = this._debugSession.reverseContinue();
-            
+
             if (result.assertionFailed) {
                 // アサーション失敗メッセージを出力
                 this.sendEvent(new OutputEvent(
@@ -411,7 +413,7 @@ export class JanusDebugAdapter extends LoggingDebugSession {
 
         // Step In: プロシージャ呼び出しがあれば中に入る、なければ通常のステップ
         const result = this._debugSession.stepIn();
-        
+
         if (result.assertionFailed) {
             // アサーション失敗メッセージを出力
             this.sendEvent(new OutputEvent(
@@ -440,7 +442,7 @@ export class JanusDebugAdapter extends LoggingDebugSession {
 
         // Step Out: 現在のプロシージャから抜けるまで実行
         const result = this._debugSession.stepOut();
-        
+
         if (result.assertionFailed) {
             // アサーション失敗メッセージを出力
             this.sendEvent(new OutputEvent(
@@ -469,7 +471,7 @@ export class JanusDebugAdapter extends LoggingDebugSession {
 
         // Pause: Continue実行中に一時停止をリクエスト
         this._debugSession.pause();
-        
+
         // 次のステップで停止イベントが送られる
         this.sendResponse(response);
     }

@@ -1,5 +1,4 @@
-// Janus Parser - Phase 1: Minimal implementation for swap.ja
-import { Expr, Stmt, Program, Procedure, Lval, BinaryOp, ModOp, VarDecl, JanusType } from './ast.js';
+import { Expr, Stmt, Program, Procedure, Lval, BinaryOp, ModOp, VarDecl, JanusType } from './ast';
 
 type TokenType = 'NUMBER' | 'IDENTIFIER' | 'KEYWORD' | 'OPERATOR' | 'PUNCTUATION' | 'EOF';
 
@@ -22,7 +21,7 @@ export class Lexer {
 
     nextToken(): Token {
         this.skipWhitespace();
-        
+
         if (this.pos >= this.input.length) {
             return { type: 'EOF', value: '', line: this.line };
         }
@@ -82,8 +81,8 @@ export class Lexer {
 
     private readIdentifier(): Token {
         const start = this.pos;
-        while (this.pos < this.input.length && 
-               ((this.input[this.pos] >= 'a' && this.input[this.pos] <= 'z') ||
+        while (this.pos < this.input.length &&
+            ((this.input[this.pos] >= 'a' && this.input[this.pos] <= 'z') ||
                 (this.input[this.pos] >= 'A' && this.input[this.pos] <= 'Z') ||
                 (this.input[this.pos] >= '0' && this.input[this.pos] <= '9') ||
                 this.input[this.pos] === '_')) {
@@ -98,20 +97,20 @@ export class Lexer {
         const ch = this.input[this.pos];
         const next = this.input[this.pos + 1] || '';
         const third = this.input[this.pos + 2] || '';
-        
+
         // 3文字演算子
         if (ch === '<' && next === '=' && third === '>') {
             this.pos += 3;
             return { type: 'OPERATOR', value: '<=>', line: this.line };
         }
-        
+
         // 2文字演算子
         const twoChar = ch + next;
         if (['+=', '-=', '^=', '==', '!=', '<=', '>=', '&&', '||', '**'].includes(twoChar)) {
             this.pos += 2;
             return { type: 'OPERATOR', value: twoChar, line: this.line };
         }
-        
+
         this.pos++;
         return { type: 'OPERATOR', value: ch, line: this.line };
     }
@@ -183,11 +182,11 @@ export class Parser {
         while (this.check('KEYWORD', 'int') || this.check('KEYWORD', 'stack')) {
             // 変数宣言のキーワードを読み取る
             const varKeyword = this.advance().value; // 'int' or 'stack'
-            
+
             // カンマで区切られた変数名をパース
             do {
                 const varName = this.expect('IDENTIFIER').value;
-                
+
                 if (varKeyword === 'int') {
                     // 配列チェック
                     if (this.match('PUNCTUATION', '[')) {
@@ -199,13 +198,13 @@ export class Parser {
                             // サイズ式をパース
                             const sizeExpr = this.parseExpression();
                             this.expect('PUNCTUATION', ']');
-                            
+
                             // 配列初期化リテラル
                             let initial: bigint[] | undefined = undefined;
                             if (this.match('OPERATOR', '=')) {
                                 initial = this.parseArrayInitializer();
                             }
-                            
+
                             localVars.push({ kind: 'array' as const, name: varName, size: sizeExpr, initial });
                         }
                     } else {
@@ -240,17 +239,17 @@ export class Parser {
                     this.advance();
                     return { kind: 'array', name, size: 0n };
                 }
-                
+
                 // サイズ式をパース（数値リテラルまたは任意の式）
                 const sizeExpr = this.parseExpression();
                 this.expect('PUNCTUATION', ']');
-                
+
                 // 配列初期化リテラル = {1, 2, 3, ...}
                 let initial: bigint[] | undefined = undefined;
                 if (this.match('OPERATOR', '=')) {
                     initial = this.parseArrayInitializer();
                 }
-                
+
                 return { kind: 'array', name, size: sizeExpr, initial };
             }
             return { kind: 'int', name };
@@ -268,7 +267,7 @@ export class Parser {
     private parseArrayInitializer(): bigint[] {
         this.expect('PUNCTUATION', '{');
         const values: bigint[] = [];
-        
+
         if (!this.check('PUNCTUATION', '}')) {
             do {
                 // 各要素は数値リテラルまたは負数
@@ -282,14 +281,14 @@ export class Parser {
                 values.push(value);
             } while (this.match('PUNCTUATION', ','));
         }
-        
+
         this.expect('PUNCTUATION', '}');
         return values;
     }
 
     private parseStatement(): Stmt {
         const startLine = this.current().line;
-        
+
         if (this.match('KEYWORD', 'skip')) {
             return { kind: 'skip', line: startLine };
         }
@@ -356,18 +355,18 @@ export class Parser {
         // from ループ
         if (this.match('KEYWORD', 'from')) {
             const entryTest = this.parseExpression();
-            
+
             let doBlock: Stmt[] = [];
             let loopBlock: Stmt[] = [];
             let doLine: number | undefined;
             let loopLine: number | undefined;
-            
+
             // do ... loop ... until, do ... until, loop ... until のいずれか
             if (this.match('KEYWORD', 'do')) {
                 doLine = this.previous().line;
                 // doブロックをパースする際、'loop'または'until'をターミネーターとする
                 doBlock = this.parseBlock(['loop', 'until']);
-                
+
                 if (this.match('KEYWORD', 'loop')) {
                     loopLine = this.previous().line;
                     // do ... loop ... until
@@ -381,7 +380,7 @@ export class Parser {
             } else {
                 throw new Error('from文には do または loop が必要です');
             }
-            
+
             const untilLine = this.current().line;
             this.expect('KEYWORD', 'until');
             const exitTest = this.parseExpression();
@@ -407,34 +406,34 @@ export class Parser {
         // local 変数宣言
         if (this.match('KEYWORD', 'local')) {
             const decl = this.parseVarDecl();
-            
+
             // 初期化式
             let initExpr: Expr | null = null;
             if (this.match('OPERATOR', '=')) {
                 initExpr = this.parseExpression();
             }
-            
+
             // 本体の文をパース
             const body: Stmt[] = [];
             while (!this.check('KEYWORD', 'delocal') && !this.isAtEnd()) {
                 body.push(this.parseStatement());
             }
-            
+
             const delocalLine = this.current().line;
             this.expect('KEYWORD', 'delocal');
             const exitDecl = this.parseVarDecl();
-            
+
             // 終了時の値
             let exitExpr: Expr | null = null;
             if (this.match('OPERATOR', '=')) {
                 exitExpr = this.parseExpression();
             }
-            
-            return { 
-                kind: 'local', 
-                decls: [decl], 
+
+            return {
+                kind: 'local',
+                decls: [decl],
                 initExprs: [initExpr],
-                body, 
+                body,
                 exitDecls: [exitDecl],
                 exitExprs: [exitExpr],
                 line: startLine,
@@ -458,10 +457,10 @@ export class Parser {
             const step = this.parseExpression();
             this.expect('KEYWORD', 'to');
             const end = this.parseExpression();
-            
+
             const body = this.parseBlock(['end']);
             this.expect('KEYWORD', 'end');
-            
+
             return { kind: 'iterate', varName, start, step, end, body, line: startLine };
         }
 
@@ -473,20 +472,20 @@ export class Parser {
             this.expect('PUNCTUATION', ',');
             const stack = this.expect('IDENTIFIER').value;
             this.expect('PUNCTUATION', ')');
-            return op === 'push' 
+            return op === 'push'
                 ? { kind: 'push', value, stack, line: startLine }
                 : { kind: 'pop', value, stack, line: startLine };
         }
 
         if (this.check('IDENTIFIER')) {
             const lval1 = this.parseLval();
-            
+
             // swap文
             if (this.match('OPERATOR', '<=>')) {
                 const lval2 = this.parseLval();
                 return { kind: 'swap', lval1, lval2, line: startLine };
             }
-            
+
             // 代入文
             if (this.check('OPERATOR') && ['+=', '-=', '^='].includes(this.current().value)) {
                 const op = this.advance().value as ModOp;
@@ -669,35 +668,35 @@ export class Parser {
 
         if (this.check('IDENTIFIER')) {
             const name = this.advance().value;
-            
+
             // size() 関数
             if (name === 'size' && this.match('PUNCTUATION', '(')) {
                 const arrayName = this.expect('IDENTIFIER').value;
                 this.expect('PUNCTUATION', ')');
                 return { kind: 'size', name: arrayName };
             }
-            
+
             // empty() 関数（スタックが空か）
             if (name === 'empty' && this.match('PUNCTUATION', '(')) {
                 const stackName = this.expect('IDENTIFIER').value;
                 this.expect('PUNCTUATION', ')');
                 return { kind: 'empty', stack: stackName };
             }
-            
+
             // top() 関数（スタックのトップ要素）
             if (name === 'top' && this.match('PUNCTUATION', '(')) {
                 const stackName = this.expect('IDENTIFIER').value;
                 this.expect('PUNCTUATION', ')');
                 return { kind: 'top', stack: stackName };
             }
-            
+
             // 配列アクセス
             if (this.match('PUNCTUATION', '[')) {
                 const index = this.parseExpression();
                 this.expect('PUNCTUATION', ']');
                 return { kind: 'array-access', name, index };
             }
-            
+
             return { kind: 'variable', name };
         }
 

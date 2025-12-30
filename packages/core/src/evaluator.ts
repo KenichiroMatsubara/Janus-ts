@@ -1,9 +1,6 @@
-// ============================================================
-// 評価器 / インタプリタ (学習用の雛形)
-// Janusプログラムを実行し、順方向・逆方向実行をサポート
-// ============================================================
 
-import { Expr, Stmt, Program, Lval, BinaryOp, ModOp } from './ast.js';
+
+import { Expr, Stmt, Program, Lval, BinaryOp, ModOp } from './ast';
 
 /**
  * 実行方向
@@ -394,15 +391,6 @@ export class Evaluator {
     }
 
     /**
-     * if文の評価
-     * Janusのif文は可逆的: if E1 then S1 else S2 fi E2
-     * 
-     * Janusの意味論:
-     * - 順方向: E1が真ならS1を実行、偽ならS2を実行
-     * - E2は実行後のアサーション（両方のブランチの後で真でなければならない）
-     * - E1とE2の両方が満たされることで可逆性が保証される
-     * 
-     * TODO: 逆方向実行の処理を実装
      * ヒント: 順方向ではE1をテスト、逆方向ではE2をテスト
      */
     private evalIf(stmt: Stmt & { kind: 'if' }): void {
@@ -455,10 +443,6 @@ export class Evaluator {
     }
 
     /**
-     * from文の評価 (ループ)
-     * from E1 do S1 loop S2 until E2
-     * 
-     * TODO: from文の逆方向実行を実装
      * これはJanusの最も複雑な構文の一つです
      */
     protected evalFrom(stmt: Stmt & { kind: 'from' }): void {
@@ -682,10 +666,24 @@ export class Evaluator {
      * 手続き呼び出しの評価
      */
     private evalCall(name: string, args: Expr[]): void {
+        // 逆方向実行中は uncall として評価
+        if (this.state.direction === 'backward') {
+            const savedDirection = this.state.direction;
+            this.state.direction = 'forward';
+            try {
+                this.evalUncall(name, args);
+            } finally {
+                this.state.direction = savedDirection;
+            }
+            return;
+        }
+
         const proc = this.program.procedures.find(p => p.name === name);
         if (!proc) {
             throw new Error(`手続き ${name} が見つかりません`);
         }
+        // ... (rest of function)
+
 
         // 引数の値を取得
         // 変数・配列要素は参照渡し、それ以外は値渡し
@@ -795,10 +793,24 @@ export class Evaluator {
      * 手続きの逆呼び出しの評価 (uncall)
      */
     private evalUncall(name: string, args: Expr[]): void {
+        // 逆方向実行中は call として評価
+        if (this.state.direction === 'backward') {
+            const savedDirection = this.state.direction;
+            this.state.direction = 'forward';
+            try {
+                this.evalCall(name, args);
+            } finally {
+                this.state.direction = savedDirection;
+            }
+            return;
+        }
+
         const proc = this.program.procedures.find(p => p.name === name);
         if (!proc) {
             throw new Error(`手続き ${name} が見つかりません`);
         }
+        // ... (rest of function)
+
 
         // 引数の値を取得
         const argValues = args.map(arg => {

@@ -12,6 +12,7 @@ import * as fs from 'fs';
 export { Parser, parseJanus } from './parser.js';
 export { Evaluator } from './evaluator.js';
 export { DebugEvaluator, AssertionFailureInfo } from './debug-evaluator.js';
+export { Logger } from './logger.js';
 export { Debugger } from './debugger.js';
 export * from './ast.js';
 
@@ -20,11 +21,11 @@ export * from './ast.js';
  */
 async function main() {
     const args = process.argv.slice(2);
-    
+
     // --debugフラグをチェック
     const debugMode = args.includes('--debug') || args.includes('-d');
     const fileArgs = args.filter(arg => !arg.startsWith('-'));
-    
+
     if (fileArgs.length === 0) {
         console.error('使用法: node index.js [--debug] <ファイル名>');
         console.error('例: node index.js examples/swap.ja');
@@ -33,14 +34,14 @@ async function main() {
     }
 
     const filename = fileArgs[0];
-    
+
     try {
         console.log(`ファイルを読み込み中: ${filename}`);
         const source = fs.readFileSync(filename, 'utf-8');
-        
+
         console.log('パース中...');
         const program = parseJanus(source);
-        
+
         if (debugMode) {
             // デバッガーモードで起動
             console.log('デバッガーモードで起動...\n');
@@ -51,11 +52,11 @@ async function main() {
             console.log('実行中...');
             const evaluator = new Evaluator(program);
             evaluator.runProgram();
-            
+
             console.log('\n実行完了!');
             console.log(evaluator.printStore());
         }
-        
+
     } catch (error) {
         console.error(`エラー: ${(error as Error).message}`);
         if ((error as Error).stack) {
