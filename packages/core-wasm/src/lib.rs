@@ -2,6 +2,7 @@
 //! Janus可逆プログラミング言語のRust/Wasmインタープリタ
 
 pub mod ast;
+pub mod debug_evaluator;
 pub mod evaluator;
 pub mod parser;
 
@@ -27,5 +28,13 @@ pub fn run(source: &str) -> Result<String, String> {
     let program = parse_janus(source)?;
     let mut evaluator = Evaluator::new(program);
     evaluator.run_program()?;
-    Ok(evaluator.print_store())
+
+    let output = evaluator.get_output();
+    let store = evaluator.print_store();
+
+    if output.is_empty() {
+        Ok(store)
+    } else {
+        Ok(format!("{}\n{}", output.trim_end(), store))
+    }
 }

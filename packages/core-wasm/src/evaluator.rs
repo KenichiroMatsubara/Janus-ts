@@ -79,17 +79,26 @@ impl std::fmt::Display for Value {
     }
 }
 
+impl PartialEq<BigInt> for Value {
+    fn eq(&self, other: &BigInt) -> bool {
+        match self {
+            Value::Int(v) => v == other,
+            _ => false,
+        }
+    }
+}
+
 /// 変数ストア
 pub type Store = HashMap<String, Value>;
 
 /// スコープ
 pub type Scope = HashMap<String, Value>;
 
-/// 評価器の状態
 pub struct EvaluatorState {
     pub store: Store,
     pub direction: Direction,
     pub scope_stack: Vec<Scope>,
+    pub output_buffer: String,
 }
 
 impl EvaluatorState {
@@ -98,6 +107,7 @@ impl EvaluatorState {
             store: HashMap::new(),
             direction: Direction::Forward,
             scope_stack: Vec::new(),
+            output_buffer: String::new(),
         }
     }
 }
@@ -110,8 +120,8 @@ impl Default for EvaluatorState {
 
 /// Janusインタープリタ
 pub struct Evaluator {
-    state: EvaluatorState,
-    program: Program,
+    pub state: EvaluatorState,
+    pub program: Program,
 }
 
 impl Evaluator {
@@ -131,7 +141,7 @@ impl Evaluator {
     }
 
     /// 変数を検索
-    fn get_var(&self, name: &str) -> Option<Value> {
+    pub fn get_var(&self, name: &str) -> Option<Value> {
         // スコープスタックを内側から検索
         // (Copy-in/Copy-outなので、スコープスタックのトップにある変数が最優先であり、
         //  ローカル変数がパラメータを隠蔽する挙動も自然にサポート)
@@ -145,7 +155,7 @@ impl Evaluator {
     }
 
     /// 現在のスコープ（なければストア）に変数を定義
-    fn define_var(&mut self, name: String, value: Value) {
+    pub fn define_var(&mut self, name: String, value: Value) {
         if let Some(scope) = self.state.scope_stack.last_mut() {
             scope.insert(name, value);
         } else {
@@ -154,7 +164,7 @@ impl Evaluator {
     }
 
     /// 変数を設定 (既存の変数を更新)
-    fn set_var(&mut self, name: &str, value: Value) -> Result<(), String> {
+    pub fn set_var(&mut self, name: &str, value: Value) -> Result<(), String> {
         for scope in self.state.scope_stack.iter_mut().rev() {
             if scope.contains_key(name) {
                 scope.insert(name.to_string(), value);
@@ -177,7 +187,7 @@ impl Evaluator {
     }
 
     /// 変数を初期化
-    fn init_variables(&mut self, decls: &[VarDecl]) -> Result<(), String> {
+    pub fn init_variables(&mut self, decls: &[VarDecl]) -> Result<(), String> {
         for decl in decls {
             match decl {
                 VarDecl::Int { name } => {
@@ -276,11 +286,72 @@ impl Evaluator {
             } => self.eval_local(decls, init_exprs, body, exit_decls, exit_exprs, direction),
 
             Stmt::Show { exprs, .. } => {
-                for expr in exprs {
-                    let val = self.eval_expr(expr)?;
-                    print!("{} ", val);
+                for (i, expr) in exprs.iter().enumerate() {
+                    if i > 0 {
+                        // Note: Janus 'show(a, b)' effectively prints them on separate lines in current results?
+                        // No, typically line by line. But let's check.
+                        // TS evalShow loops and prints. TEAX.txt has 'data[2] = ...' on lines 1-7.
+                        // TEAX.ja calls show(data) multiple times.
+                    }
+
+                    match expr {
+                        Expr::Variable { name, .. } => {
+                            let val_opt = self.get_var(name);
+                            if let Some(val) = val_opt {
+                                match val {
+                                    Value::Int(v) => {
+                                        self.state
+                                            .output_buffer
+                                            .push_str(&format!("{} = {}\n", name, v));
+                                    }
+                                    Value::Array(a) => {
+                                        let vec = a.borrow();
+                                        self.state.output_buffer.push_str(&format!(
+                                            "{}[{}] = {{",
+                                            name,
+                                            vec.len()
+                                        ));
+                                        for (j, v) in vec.iter().enumerate() {
+                                            if j > 0 {
+                                                self.state.output_buffer.push_str(", ");
+                                            }
+                                            self.state.output_buffer.push_str(&v.to_string());
+                                        }
+                                        self.state.output_buffer.push_str("}\n");
+                                    }
+                                    Value::Stack(s) => {
+                                        let vec = s.borrow();
+                                        if vec.is_empty() {
+                                            self.state
+                                                .output_buffer
+                                                .push_str(&format!("{} = nil\n", name));
+                                        } else {
+                                            self.state
+                                                .output_buffer
+                                                .push_str(&format!("{} = <", name));
+                                            for (j, v) in vec.iter().rev().enumerate() {
+                                                if j > 0 {
+                                                    self.state.output_buffer.push_str(", ");
+                                                }
+                                                self.state.output_buffer.push_str(&v.to_string());
+                                            }
+                                            self.state.output_buffer.push_str("]\n");
+                                        }
+                                    }
+                                }
+                            } else {
+                                self.state
+                                    .output_buffer
+                                    .push_str(&format!("{} = undefined\n", name));
+                            }
+                        }
+                        _ => {
+                            // Expression
+                            let val = self.eval_expr(expr)?;
+                            self.state.output_buffer.push_str(&format!("{}\n", val));
+                        }
+                    }
                 }
-                println!();
                 Ok(())
             }
         }
@@ -541,8 +612,7 @@ impl Evaluator {
         Ok(())
     }
 
-    /// call文の評価
-    fn eval_call(&mut self, name: &str, args: &[Expr], direction: Direction) -> Result<(), String> {
+    pub fn prepare_call(&mut self, name: &str, args: &[Expr]) -> Result<Procedure, String> {
         let proc = self
             .program
             .procedures
@@ -577,9 +647,10 @@ impl Evaluator {
         // Init locals
         self.init_variables(&proc.local_vars)?;
 
-        // 3. Body Execution
-        self.eval_procedure_body(&proc.body, direction)?;
+        Ok(proc)
+    }
 
+    pub fn finish_call(&mut self, proc: &Procedure, args: &[Expr]) -> Result<(), String> {
         // 4. Retrieve Final Param Values
         let mut final_param_vals = Vec::new();
         for param in &proc.params {
@@ -633,6 +704,13 @@ impl Evaluator {
         }
 
         Ok(())
+    }
+
+    /// call文の評価
+    fn eval_call(&mut self, name: &str, args: &[Expr], direction: Direction) -> Result<(), String> {
+        let proc = self.prepare_call(name, args)?;
+        self.eval_procedure_body(&proc.body, direction)?;
+        self.finish_call(&proc, args)
     }
 
     /// push文の評価
@@ -882,10 +960,50 @@ impl Evaluator {
         // store (Main variables)
         let mut keys: Vec<&String> = self.state.store.keys().collect();
         keys.sort();
+
         for key in keys {
             let val = &self.state.store[key];
-            result.push_str(&format!("{} = {}\n", key, val));
+            // Match format: "key = val" or "key[size] = {val}" or "key = <val]"
+            match val {
+                Value::Int(v) => {
+                    result.push_str(&format!("{} = {}\n", key, v));
+                }
+                Value::Array(a) => {
+                    let vec = a.borrow();
+                    result.push_str(&format!("{}[{}] = {{", key, vec.len()));
+                    for (i, v) in vec.iter().enumerate() {
+                        if i > 0 {
+                            result.push_str(", ");
+                        }
+                        result.push_str(&v.to_string());
+                    }
+                    result.push_str("}\n");
+                }
+                Value::Stack(s) => {
+                    let vec = s.borrow();
+                    if vec.is_empty() {
+                        result.push_str(&format!("{} = nil\n", key));
+                    } else {
+                        result.push_str(&format!("{} = <", key));
+                        // Stack displays reversed (top to bottom? or just logical reverse?)
+                        // TS does [...value].reverse().
+                        // Rust vector is [bottom, ..., top].
+                        // So reverse gives [top, ..., bottom].
+                        for (i, v) in vec.iter().rev().enumerate() {
+                            if i > 0 {
+                                result.push_str(", ");
+                            }
+                            result.push_str(&v.to_string());
+                        }
+                        result.push_str("]\n");
+                    }
+                }
+            }
         }
         result.trim_end().to_string()
+    }
+
+    pub fn get_output(&self) -> String {
+        self.state.output_buffer.clone()
     }
 }
