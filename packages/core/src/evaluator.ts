@@ -40,10 +40,6 @@ export type VarTypeInfo = 'int' | 'array' | 'stack';
  * 実行履歴エントリ
  * デバッガーで前の状態に戻るために使用
  */
-interface HistoryEntry {
-    store: Store;
-    stmtIndex: number;
-}
 
 /**
  * 評価器の状態
@@ -51,41 +47,14 @@ interface HistoryEntry {
 export class EvaluatorState {
     store: Store;
     varTypes: Map<string, VarTypeInfo>;
-    direction: DirectionEnum;
-    history: HistoryEntry[];
     currentStmtIndex: number;
     scopeStack: Scope[];
 
     constructor() {
         this.store = new Map();
         this.varTypes = new Map();
-        this.direction = DirectionEnum.Forward;
-        this.history = [];
         this.currentStmtIndex = 0;
         this.scopeStack = [];
-    }
-
-    /**
-     * 現在の状態のスナップショットを保存
-     */
-    saveSnapshot(): void {
-        const storeCopy = new Map(this.store);
-        this.history.push({
-            store: storeCopy,
-            stmtIndex: this.currentStmtIndex
-        });
-    }
-
-    /**
-     * 前の状態に復元
-     */
-    restoreSnapshot(): boolean {
-        const snapshot = this.history.pop();
-        if (!snapshot) return false;
-
-        this.store = snapshot.store;
-        this.currentStmtIndex = snapshot.stmtIndex;
-        return true;
     }
 
     /**
@@ -233,7 +202,7 @@ export class Evaluator {
     private evalProcedure(proc: { body: Stmt[] }): void {
         for (let i = 0; i < proc.body.length; i++) {
             this.state.currentStmtIndex = i;
-            this.evalStmt(proc.body[i]);
+            this.evalStmt(proc.body[i], DirectionEnum.Forward);
         }
     }
 
@@ -243,8 +212,9 @@ export class Evaluator {
      * 特に重要: if文とfrom文の可逆性の処理
      */
 
-    protected evalStmt(stmt: Stmt, direction?: DirectionEnum): void {
-        const currentDirection = direction ?? this.state.direction;
+    protected evalStmt(stmt: Stmt, direction: DirectionEnum): void {
+        // direction is always passed explicitly, no fallback needed
+        const currentDirection = direction;
 
         switch (stmt.kind) {
             case 'skip':
@@ -1103,23 +1073,14 @@ export class Evaluator {
      * 次のステップを実行
      */
     stepForward(): boolean {
-        this.state.saveSnapshot();
-
         if (this.state.currentStmtIndex >= this.program.main.body.length) {
             return false;
         }
 
         const stmt = this.program.main.body[this.state.currentStmtIndex];
-        this.evalStmt(stmt);
+        this.evalStmt(stmt, DirectionEnum.Forward);
         this.state.currentStmtIndex++;
         return true;
-    }
-
-    /**
-     * 前のステップに戻る
-     */
-    stepBackward(): boolean {
-        return this.state.restoreSnapshot();
     }
 
     /**

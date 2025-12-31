@@ -309,7 +309,7 @@ export class DebugEvaluator extends Evaluator {
                             line: ifStmt.line || 0,
                             message: `if文のexit testが失敗: ${branchName}ブランチを通ったが、exit testが${expected}ではありません`,
                             procedure: this.getCurrentProcedure(),
-                            direction: this.getState().direction
+                            direction: DirectionEnum.Forward
                         };
                         return this.getExecutionStateWithLog();
                     }
@@ -357,7 +357,7 @@ export class DebugEvaluator extends Evaluator {
                                     line: localStmt.line || 0,
                                     message: `local文のexit検証が失敗: ${exitDecl.name}の値が期待値${exitValue}と異なります（実際: ${currentValue}）`,
                                     procedure: this.getCurrentProcedure(),
-                                    direction: this.getState().direction
+                                    direction: DirectionEnum.Forward
                                 };
                                 return this.getExecutionStateWithLog();
                             }
@@ -440,7 +440,7 @@ export class DebugEvaluator extends Evaluator {
                                 line: fromStmt.line || 0,
                                 message: `from文のentry testアサーション失敗: ループ内でentry testが真になりました（可逆性違反）。初回エントリ時にtestが真だった場合、それ以降は常に偽でなければなりません。`,
                                 procedure: this.getCurrentProcedure(),
-                                direction: this.getState().direction
+                                direction: DirectionEnum.Forward
                             };
                             // エラーログを出力
                             console.error(`\n=== From文アサーション失敗 ===`);
@@ -896,7 +896,7 @@ export class DebugEvaluator extends Evaluator {
                         line: ifStmt.line || 0,
                         message: `if文のentry test逆評価が失敗: ${branchName}ブランチを通ったはずだが、entry testが${expected}ではありません`,
                         procedure: this.getCurrentProcedure(),
-                        direction: this.getState().direction
+                        direction: DirectionEnum.Backward
                     };
                     return this.getExecutionStateWithLog(DirectionEnum.Backward);
                 }
@@ -919,7 +919,7 @@ export class DebugEvaluator extends Evaluator {
                                 line: localStmt.line || 0,
                                 message: `local文の初期値検証が失敗（逆実行）: ${initDecl.name}の値が期待値${initValue}と異なります（実際: ${currentValue}）`,
                                 procedure: this.getCurrentProcedure(),
-                                direction: this.getState().direction
+                                direction: DirectionEnum.Backward
                             };
                             return this.getExecutionStateWithLog(DirectionEnum.Backward);
                         }
@@ -1267,7 +1267,7 @@ export class DebugEvaluator extends Evaluator {
                 line: stmt.line || 0,
                 message: e.message,
                 procedure: this.getCurrentProcedure(),
-                direction: this.getState().direction
+                direction: DirectionEnum.Backward
             };
         } else {
             throw e;
@@ -1308,7 +1308,7 @@ export class DebugEvaluator extends Evaluator {
             currentLine: this.getCurrentLine(),
             currentProcedure: this.getCurrentProcedure(),
             currentStmtIndex: context?.currentIndex || 0,
-            direction: state.direction,
+            direction: DirectionEnum.Backward,
             isStopped: this.isStopped,
             isPaused: this.isPaused,
             assertionFailed: this.assertionFailed,
@@ -1434,7 +1434,7 @@ export class DebugEvaluator extends Evaluator {
     // ===== 内部メソッド（親クラスのprotectedメソッドにアクセス） =====
 
     private evalStmtPublic(stmt: Stmt, direction?: DirectionEnum): void {
-        this.evalStmt(stmt, direction);
+        this.evalStmt(stmt, direction ?? DirectionEnum.Forward);
     }
 
     private evalExprPublic(expr: any): bigint {
