@@ -1,0 +1,9 @@
+# Rust/Cargo generated
+/target
+Cargo.lock
+
+# wasm-pack generated (but keep for npm publish)
+# /pkg
+
+# Allow test scripts
+!tests/*.js

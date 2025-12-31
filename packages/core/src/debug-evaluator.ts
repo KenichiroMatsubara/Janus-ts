@@ -3,7 +3,7 @@
 // 履歴なしで可逆実行を実現する、真の可逆プログラミングデバッガー
 // ============================================================
 
-import { Evaluator, EvaluatorState, Store, VarTypeInfo, Direction, Scope } from './evaluator';
+import { Evaluator, EvaluatorState, Store, VarTypeInfo, DirectionEnum, Scope } from './evaluator';
 import { Program, Stmt, Procedure, Expr } from './ast';
 import { Logger } from './logger';
 
@@ -25,7 +25,7 @@ export interface AssertionFailureInfo {
     line: number;
     message: string;
     procedure: string;
-    direction: Direction;
+    direction: DirectionEnum;
 }
 
 /**
@@ -49,6 +49,7 @@ interface ExecutionContext {
 
     // プロシージャ呼び出し用（Uncall）
     isBackwardExecution?: boolean; // uncall時の逆方向実行フラグ
+    isForwardExecution?: boolean;  // uncall逆実行時の順方向実行フラグ
 
     // 制御構造の終端行を追跡（loop、until、fi、delocalなど）
     pseudoLine?: number;          // 現在の疑似行番号
@@ -72,7 +73,7 @@ export interface DebugExecutionState {
     currentStmtIndex: number;
 
     // 実行状態
-    direction: Direction;
+    direction: DirectionEnum;
     isStopped: boolean;
     isPaused: boolean;
     assertionFailed?: boolean;
@@ -126,12 +127,13 @@ class BreakpointManager {
         return Array.from(this.breakpoints.values());
     }
 
-    shouldBreak(line: number, direction: Direction): boolean {
+    shouldBreak(line: number, direction: DirectionEnum): boolean {
         const bp = this.breakpoints.get(line);
         if (!bp || !bp.enabled) return false;
 
         if (bp.direction === 'both') return true;
-        return bp.direction === direction;
+        const dirStr = direction === DirectionEnum.Forward ? 'forward' : 'backward';
+        return bp.direction === dirStr;
     }
 
     hasBreakpointInProcedure(proc: Procedure): boolean {
@@ -289,7 +291,7 @@ export class DebugEvaluator extends Evaluator {
                     // fi行で停止できるようpseudoLineを設定してからexit testを評価
                     if (context.pseudoLine === undefined) {
                         context.pseudoLine = ifStmt.fiLine;
-                        if (this.checkBreakpoint('forward')) {
+                        if (this.checkBreakpoint(DirectionEnum.Forward)) {
                             this.isPaused = true;
                         }
                         return this.getExecutionStateWithLog();
@@ -335,7 +337,7 @@ export class DebugEvaluator extends Evaluator {
                     // delocal行で停止できるようpseudoLineを設定してからdelocal検証を実行
                     if (context.pseudoLine === undefined) {
                         context.pseudoLine = localStmt.delocalLine;
-                        if (this.checkBreakpoint('forward')) {
+                        if (this.checkBreakpoint(DirectionEnum.Forward)) {
                             this.isPaused = true;
                         }
                         return this.getExecutionStateWithLog();
@@ -420,7 +422,7 @@ export class DebugEvaluator extends Evaluator {
                             };
                             this.executionContextStack.push(newContext);
 
-                            if (this.checkBreakpoint('forward')) {
+                            if (this.checkBreakpoint(DirectionEnum.Forward)) {
                                 this.isPaused = true;
                             }
                             return this.getExecutionStateWithLog();
@@ -466,7 +468,7 @@ export class DebugEvaluator extends Evaluator {
                         };
                         this.executionContextStack.push(newContext);
 
-                        if (this.checkBreakpoint('forward')) {
+                        if (this.checkBreakpoint(DirectionEnum.Forward)) {
                             this.isPaused = true;
                         }
                         return this.getExecutionStateWithLog();
@@ -488,7 +490,7 @@ export class DebugEvaluator extends Evaluator {
                 }
 
                 // ブレークポイントチェック
-                if (this.checkBreakpoint('forward')) {
+                if (this.checkBreakpoint(DirectionEnum.Forward)) {
                     this.isPaused = true;
                     return this.getExecutionStateWithLog();
                 }
@@ -527,11 +529,11 @@ export class DebugEvaluator extends Evaluator {
                             };
                             this.executionContextStack.push(newContext);
 
-                            if (this.checkBreakpoint('forward')) {
+                            if (this.checkBreakpoint(DirectionEnum.Forward)) {
                                 this.isPaused = true;
-                                return this.getExecutionStateWithLog('backward');
+                                return this.getExecutionStateWithLog(DirectionEnum.Backward);
                             }
-                            return this.getExecutionStateWithLog('backward');
+                            return this.getExecutionStateWithLog(DirectionEnum.Backward);
                         }
                     }
                     // uncall文: 逆呼び出し（逆方向）→ call として振る舞う
@@ -557,34 +559,29 @@ export class DebugEvaluator extends Evaluator {
                             };
                             this.executionContextStack.push(newContext);
 
-                            if (this.checkBreakpoint('forward')) {
+                            if (this.checkBreakpoint(DirectionEnum.Forward)) {
                                 this.isPaused = true;
-                                return this.getExecutionStateWithLog('backward');
+                                return this.getExecutionStateWithLog(DirectionEnum.Backward);
                             }
-                            return this.getExecutionStateWithLog('backward');
+                            return this.getExecutionStateWithLog(DirectionEnum.Backward);
                         }
                     }
 
-                    // 逆方向で文を実行
-                    const state = this.getState();
-                    const oldDirection = state.direction;
-                    state.direction = 'backward';
+                    // 逆方向で文を実行（ステートレス）
                     try {
-                        this.evalStmtPublic(stmt);
+                        this.evalStmtPublic(stmt, DirectionEnum.Backward);
                     } catch (e: any) {
                         this.handleAssertionError(e, stmt);
-                        state.direction = oldDirection;
-                        return this.getExecutionStateWithLog('backward');
+                        return this.getExecutionStateWithLog(DirectionEnum.Backward);
                     }
-                    state.direction = oldDirection;
 
                     // インデックスを減算（逆方向）
                     context.currentIndex--;
 
                     // ブレークポイント判定
-                    if (this.checkBreakpoint('backward')) {
+                    if (this.checkBreakpoint(DirectionEnum.Backward)) {
                         this.isPaused = true;
-                        return this.getExecutionStateWithLog('backward');
+                        return this.getExecutionStateWithLog(DirectionEnum.Backward);
                     }
 
                     // まだ文が残っている場合は次の文へ
@@ -656,7 +653,7 @@ export class DebugEvaluator extends Evaluator {
                     this.executionContextStack.push(newContext);
                 }
 
-                if (this.checkBreakpoint('forward')) {
+                if (this.checkBreakpoint(DirectionEnum.Forward)) {
                     this.isPaused = true;
                 }
                 return this.getExecutionStateWithLog();
@@ -700,19 +697,14 @@ export class DebugEvaluator extends Evaluator {
                             this.executionContextStack.push(newContext);
                         }
 
-                        if (this.checkBreakpoint('forward')) {
+                        if (this.checkBreakpoint(DirectionEnum.Forward)) {
                             this.isPaused = true;
                         }
                         return this.getExecutionStateWithLog();
                     } else {
                         try {
-                            const state = this.getState();
-                            const oldDirection = state.direction;
-                            state.direction = isBackward ? 'backward' : 'forward';
-
-                            this.evalStmtPublic(stmt);
-
-                            state.direction = oldDirection;
+                            const executionDirection = isBackward ? DirectionEnum.Backward : DirectionEnum.Forward;
+                            this.evalStmtPublic(stmt, executionDirection);
 
                             context.currentIndex++;
                             context.pseudoLine = undefined;
@@ -724,7 +716,7 @@ export class DebugEvaluator extends Evaluator {
                     }
                 } else {
                     try {
-                        this.evalStmtPublic(stmt);
+                        this.evalStmtPublic(stmt, DirectionEnum.Forward);
                         context.currentIndex++;
                         return this.getExecutionStateWithLog();
                     } catch (e: any) {
@@ -752,7 +744,7 @@ export class DebugEvaluator extends Evaluator {
                 };
                 this.executionContextStack.push(newContext);
 
-                if (blockToExecute.length > 0 && this.checkBreakpoint('forward')) {
+                if (blockToExecute.length > 0 && this.checkBreakpoint(DirectionEnum.Forward)) {
                     this.isPaused = true;
                 }
                 return this.getExecutionStateWithLog();
@@ -792,7 +784,7 @@ export class DebugEvaluator extends Evaluator {
                     }
                 });
 
-                if (localStmt.body.length > 0 && this.checkBreakpoint('forward')) {
+                if (localStmt.body.length > 0 && this.checkBreakpoint(DirectionEnum.Forward)) {
                     this.isPaused = true;
                 }
                 return this.getExecutionStateWithLog();
@@ -819,7 +811,7 @@ export class DebugEvaluator extends Evaluator {
                     context.pseudoLine = undefined;
                 }
 
-                if (entryTestResult !== 0n && fromStmt.doBlock.length > 0 && this.checkBreakpoint('forward')) {
+                if (entryTestResult !== 0n && fromStmt.doBlock.length > 0 && this.checkBreakpoint(DirectionEnum.Forward)) {
                     this.isPaused = true;
                 }
                 return this.getExecutionStateWithLog();
@@ -829,14 +821,14 @@ export class DebugEvaluator extends Evaluator {
                 context.pseudoLine = undefined;
 
                 try {
-                    this.evalStmtPublic(stmt);
+                    this.evalStmtPublic(stmt, DirectionEnum.Forward);
                     context.currentIndex++;
                 } catch (e: any) {
                     this.handleAssertionError(e, stmt);
                     return this.getExecutionStateWithLog();
                 }
 
-                if (this.checkBreakpoint('forward')) {
+                if (this.checkBreakpoint(DirectionEnum.Forward)) {
                     this.isPaused = true;
                     return this.getExecutionStateWithLog();
                 }
@@ -865,18 +857,31 @@ export class DebugEvaluator extends Evaluator {
 
         if (this.executionContextStack.length === 0) {
             this.isStopped = true;
-            return this.getExecutionStateWithLog();
+            return this.getExecutionStateWithLog(DirectionEnum.Backward);
         }
 
         let context = this.executionContextStack[this.executionContextStack.length - 1];
 
-        if (context.currentIndex <= 0 && !context.procedure &&
-            this.executionContextStack.length === 1) {
-            this.isStopped = true;
-            return this.getExecutionStateWithLog();
+        // 終了判定
+        let finished = false;
+        if (context.isForwardExecution) {
+            // Forward execution (Uncall reversal): Check if index reached end
+            if (context.currentIndex >= context.stmts.length) {
+                finished = true;
+            }
+        } else {
+            // Backward execution (Call reversal / Standard): Check if index reached start
+            if (context.currentIndex <= 0) {
+                // If special context (procedure/local), we process cleanups below.
+                if (!context.procedure && this.executionContextStack.length === 1) {
+                    this.isStopped = true;
+                    return this.getExecutionStateWithLog(DirectionEnum.Backward);
+                }
+                finished = true;
+            }
         }
 
-        if (context.currentIndex <= 0) {
+        if (finished) {
             if (context.ifStatement) {
                 const ifStmt = context.ifStatement;
                 const entryTestResult = this.evalExprPublic(ifStmt.entryTest);
@@ -893,7 +898,7 @@ export class DebugEvaluator extends Evaluator {
                         procedure: this.getCurrentProcedure(),
                         direction: this.getState().direction
                     };
-                    return this.getExecutionStateWithLog();
+                    return this.getExecutionStateWithLog(DirectionEnum.Backward);
                 }
             }
 
@@ -916,7 +921,7 @@ export class DebugEvaluator extends Evaluator {
                                 procedure: this.getCurrentProcedure(),
                                 direction: this.getState().direction
                             };
-                            return this.getExecutionStateWithLog();
+                            return this.getExecutionStateWithLog(DirectionEnum.Backward);
                         }
                     }
                 }
@@ -934,14 +939,16 @@ export class DebugEvaluator extends Evaluator {
                         stmts: fromStmt.doBlock,
                         currentIndex: fromStmt.doBlock.length,
                         fromStatement: fromStmt,
-                        fromPhase: 'do'
+                        fromPhase: 'do',
+                        isForwardExecution: context.isForwardExecution,
+                        isBackwardExecution: context.isBackwardExecution
                     };
                     this.executionContextStack.push(newContext);
 
-                    if (this.checkBreakpoint('backward')) {
+                    if (this.checkBreakpoint(DirectionEnum.Backward)) {
                         this.isPaused = true;
                     }
-                    return this.getExecutionStateWithLog();
+                    return this.getExecutionStateWithLog(DirectionEnum.Backward);
                 } else if (context.fromPhase === 'do') {
                     const fromStmt = context.fromStatement;
                     const entryTestResult = this.evalExprPublic(fromStmt.entryTest);
@@ -951,22 +958,22 @@ export class DebugEvaluator extends Evaluator {
 
                         if (this.executionContextStack.length === 0) {
                             this.isStopped = true;
-                            return this.getExecutionStateWithLog();
+                            return this.getExecutionStateWithLog(DirectionEnum.Backward);
                         }
 
-                        if (this.checkBreakpoint('backward')) {
+                        if (this.checkBreakpoint(DirectionEnum.Backward)) {
                             this.isPaused = true;
                         }
-                        return this.getExecutionStateWithLog();
+                        return this.getExecutionStateWithLog(DirectionEnum.Backward);
                     } else {
                         context.fromPhase = 'loop';
                         context.currentIndex = fromStmt.loopBlock.length;
                         context.stmts = fromStmt.loopBlock;
 
-                        if (this.checkBreakpoint('backward')) {
+                        if (this.checkBreakpoint(DirectionEnum.Backward)) {
                             this.isPaused = true;
                         }
-                        return this.getExecutionStateWithLog();
+                        return this.getExecutionStateWithLog(DirectionEnum.Backward);
                     }
                 }
             }
@@ -981,23 +988,41 @@ export class DebugEvaluator extends Evaluator {
 
             if (this.executionContextStack.length > 0) {
                 const parentContext = this.executionContextStack[this.executionContextStack.length - 1];
-                parentContext.currentIndex--;
+                // 親の進行方向に応じてインデックスを更新
+                if (parentContext.isForwardExecution) {
+                    // Forward実行中の親: Execute(i) -> Push Child -> Return.
+                    // 子完了後、次の文に進める必要がある
+                    parentContext.currentIndex++;
+                }
+                // Backward実行中の親: i-- -> Execute(i) -> Push Child -> Return.
+                // 既にi--が実行済みなので、子完了後の追加デクリメントは不要
             }
 
             if (this.executionContextStack.length === 0) {
                 this.isStopped = true;
-                return this.getExecutionStateWithLog();
+                return this.getExecutionStateWithLog(DirectionEnum.Backward);
             }
 
-            if (this.checkBreakpoint('backward')) {
+            if (this.checkBreakpoint(DirectionEnum.Backward)) {
                 this.isPaused = true;
             }
-            return this.getExecutionStateWithLog('backward');
+            return this.getExecutionStateWithLog(DirectionEnum.Backward);
         }
 
-        context.currentIndex--;
-        const stmt = context.stmts[context.currentIndex];
+        // --- ステップ実行 ---
 
+        let stmt: Stmt;
+
+        if (context.isForwardExecution) {
+            // Forward: Execute(i) then i++
+            stmt = context.stmts[context.currentIndex];
+        } else {
+            // Backward: i-- then Execute(i)
+            context.currentIndex--;
+            stmt = context.stmts[context.currentIndex];
+        }
+
+        // 実行
         if (stmt.kind === 'call') {
             const program = this.getProgram();
             const callStmt = stmt as any;
@@ -1009,26 +1034,27 @@ export class DebugEvaluator extends Evaluator {
                 if (hasBreakpoint) {
                     this.setupProcedureCall(proc, callStmt.args);
 
+                    // 親コンテキストがForward実行中なら、ネストされたcallもForward
+                    // 親コンテキストがBackward実行中なら、callのundoはBackward
+                    const parentIsForward = context.isForwardExecution ?? false;
                     const newContext: ExecutionContext = {
                         procedure: proc,
                         stmts: proc.body,
-                        currentIndex: proc.body.length,
+                        currentIndex: parentIsForward ? 0 : proc.body.length,
                         args: callStmt.args,
-                        isBackwardExecution: true
+                        isBackwardExecution: !parentIsForward,
+                        isForwardExecution: parentIsForward
                     };
                     this.executionContextStack.push(newContext);
 
-                    if (this.checkBreakpoint('backward')) {
+                    if (this.checkBreakpoint(DirectionEnum.Backward)) {
                         this.isPaused = true;
                     }
-                    return this.getExecutionStateWithLog();
+                    return this.getExecutionStateWithLog(DirectionEnum.Backward);
                 } else {
-                    const state = this.getState();
-                    const oldDirection = state.direction;
-                    // 逆方向実行コンテキスト内の逆実行は「順方向」
-                    state.direction = context.isBackwardExecution ? 'forward' : 'backward';
-                    this.evalStmtPublic(stmt);
-                    state.direction = oldDirection;
+                    // Step Over: 親の方向に応じた実行
+                    const executionDir = context.isForwardExecution ? DirectionEnum.Forward : DirectionEnum.Backward;
+                    this.evalStmtPublic(stmt, executionDir);
                 }
             }
         }
@@ -1043,25 +1069,27 @@ export class DebugEvaluator extends Evaluator {
                 if (hasBreakpoint) {
                     this.setupProcedureCall(proc, uncallStmt.args);
 
+                    // uncallはcallの反転なので、親のisForwardExecutionを反転
+                    const parentIsForward = context.isForwardExecution ?? false;
+                    const uncallIsForward = !parentIsForward;
                     const newContext: ExecutionContext = {
                         procedure: proc,
                         stmts: proc.body,
-                        currentIndex: 0,
-                        args: uncallStmt.args
+                        currentIndex: uncallIsForward ? 0 : proc.body.length,
+                        args: uncallStmt.args,
+                        isForwardExecution: uncallIsForward,
+                        isBackwardExecution: !uncallIsForward
                     };
                     this.executionContextStack.push(newContext);
 
-                    if (this.checkBreakpoint('backward')) {
+                    if (this.checkBreakpoint(DirectionEnum.Backward)) {
                         this.isPaused = true;
                     }
-                    return this.getExecutionStateWithLog();
+                    return this.getExecutionStateWithLog(DirectionEnum.Backward);
                 } else {
-                    const state = this.getState();
-                    const oldDirection = state.direction;
-                    // 逆方向実行コンテキスト内の逆実行は「順方向」
-                    state.direction = context.isBackwardExecution ? 'forward' : 'backward';
-                    this.evalStmtPublic(stmt);
-                    state.direction = oldDirection;
+                    // Step Over: 親の方向に応じた実行（uncallなので反転して渡す）
+                    const executionDir = context.isForwardExecution ? DirectionEnum.Forward : DirectionEnum.Backward;
+                    this.evalStmtPublic(stmt, executionDir);
                 }
             }
         }
@@ -1074,24 +1102,28 @@ export class DebugEvaluator extends Evaluator {
             const newContext: ExecutionContext = {
                 procedure: null,
                 stmts: blockToExecute,
-                currentIndex: blockToExecute.length,
+                currentIndex: context.isForwardExecution ? 0 : blockToExecute.length,
                 ifStatement: ifStmt,
-                thenBranchTaken: thenBranchTaken
+                thenBranchTaken: thenBranchTaken,
+                isForwardExecution: context.isForwardExecution,
+                isBackwardExecution: context.isBackwardExecution
             };
             this.executionContextStack.push(newContext);
 
-            if (this.checkBreakpoint('backward')) {
+            if (this.checkBreakpoint(DirectionEnum.Backward)) {
                 this.isPaused = true;
             }
-            return this.getExecutionStateWithLog('backward');
+            return this.getExecutionStateWithLog(DirectionEnum.Backward);
         }
         else if (stmt.kind === 'local') {
             const localStmt = stmt as any;
             const newContext: ExecutionContext = {
                 procedure: null,
                 stmts: localStmt.body,
-                currentIndex: localStmt.body.length,
-                localStatement: localStmt
+                currentIndex: context.isForwardExecution ? 0 : localStmt.body.length,
+                localStatement: localStmt,
+                isForwardExecution: context.isForwardExecution,
+                isBackwardExecution: context.isBackwardExecution
             };
             this.executionContextStack.push(newContext);
 
@@ -1111,28 +1143,33 @@ export class DebugEvaluator extends Evaluator {
                 }
             });
 
-            if (this.checkBreakpoint('backward')) {
+            if (this.checkBreakpoint(DirectionEnum.Backward)) {
                 this.isPaused = true;
             }
-            return this.getExecutionStateWithLog('backward');
+            return this.getExecutionStateWithLog(DirectionEnum.Backward);
         }
         else if (stmt.kind === 'from') {
             // NOP
         }
         else {
-            const state = this.getState();
-            const oldDirection = state.direction;
-            // 逆方向実行コンテキスト内の逆実行は「順方向」
-            state.direction = context.isBackwardExecution ? 'forward' : 'backward';
-            this.evalStmtPublic(stmt);
-            state.direction = oldDirection;
+            // 実行方向を決定して直接渡す（ステートレス）
+            const executionDirection = context.isForwardExecution
+                ? DirectionEnum.Forward
+                : DirectionEnum.Backward;
+
+            this.evalStmtPublic(stmt, executionDirection);
         }
 
-        if (this.checkBreakpoint('backward')) {
+        // Forwardの場合、実行後に進める
+        if (context.isForwardExecution) {
+            context.currentIndex++;
+        }
+
+        if (this.checkBreakpoint(DirectionEnum.Backward)) {
             this.isPaused = true;
         }
 
-        return this.getExecutionStateWithLog();
+        return this.getExecutionStateWithLog(DirectionEnum.Backward);
     }
 
 
@@ -1237,7 +1274,7 @@ export class DebugEvaluator extends Evaluator {
         }
     }
 
-    private checkBreakpoint(direction: Direction): boolean {
+    private checkBreakpoint(direction: DirectionEnum): boolean {
         const line = this.getCurrentLine();
         return this.breakpointManager.shouldBreak(line, direction);
     }
@@ -1315,7 +1352,7 @@ export class DebugEvaluator extends Evaluator {
         return 0;
     }
 
-    private getExecutionStateWithLog(overrideDirection?: Direction): DebugExecutionState {
+    private getExecutionStateWithLog(overrideDirection?: DirectionEnum): DebugExecutionState {
         const state = this.getExecutionState();
         const displayDirection = overrideDirection || state.direction;
 
@@ -1396,8 +1433,8 @@ export class DebugEvaluator extends Evaluator {
 
     // ===== 内部メソッド（親クラスのprotectedメソッドにアクセス） =====
 
-    private evalStmtPublic(stmt: Stmt): void {
-        this.evalStmt(stmt);
+    private evalStmtPublic(stmt: Stmt, direction?: DirectionEnum): void {
+        this.evalStmt(stmt, direction);
     }
 
     private evalExprPublic(expr: any): bigint {

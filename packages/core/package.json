@@ -9,7 +9,8 @@
     "test:swap": "npm run build && node --enable-source-maps dist/index.js tests/successes/swap.ja",
     "test:fibonacci": "npm run build && node --enable-source-maps dist/index.js tests/successes/fibonacci.ja",
     "test:TEAX": "npm run build && node --enable-source-maps dist/index.js tests/successes/TEAX.ja",
-    "test:all-timeout": "npm run build && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test_all_timeout.ps1"
+    "test:all-timeout": "npm run build && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test_all_timeout.ps1",
+    "test:all": "npm run build && bash scripts/test_all_timeout.sh"
   },
   "keywords": [
     "janus",

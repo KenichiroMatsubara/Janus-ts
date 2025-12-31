@@ -1,0 +1,18 @@
+{
+    "name": "@janus-ts/core-wasm",
+    "version": "0.1.0",
+    "description": "Janus reversible programming language interpreter (Wasm)",
+    "main": "pkg/janus_core_wasm.js",
+    "types": "pkg/janus_core_wasm.d.ts",
+    "scripts": {
+        "build": "wasm-pack build --target nodejs",
+        "test": "node tests/run_tests.js"
+    },
+    "keywords": [
+        "janus",
+        "reversible",
+        "wasm"
+    ],
+    "author": "",
+    "license": "MIT"
+}
