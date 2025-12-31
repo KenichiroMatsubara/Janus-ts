@@ -28,6 +28,12 @@ export interface AssertionFailureInfo {
     direction: DirectionEnum;
 }
 
+export enum StepMode {
+    StepIn = 'stepIn',
+    StepOver = 'stepOver',
+    StepOut = 'stepOut'
+}
+
 /**
  * 実行コンテキスト (プロシージャまたはブロックの実行状態)
  */
@@ -47,9 +53,8 @@ interface ExecutionContext {
     fromStatement?: any;          // from文の情報 (ループ制御用)
     fromPhase?: 'do' | 'loop';    // from文のフェーズ
 
-    // プロシージャ呼び出し用（Uncall）
-    isBackwardExecution?: boolean; // uncall時の逆方向実行フラグ
-    isForwardExecution?: boolean;  // uncall逆実行時の順方向実行フラグ
+    // インデックス進行方向: 'forward' = i++, 'backward' = i--
+    indexDirection?: 'forward' | 'backward';
 
     // 制御構造の終端行を追跡（loop、until、fi、delocalなど）
     pseudoLine?: number;          // 現在の疑似行番号
@@ -165,7 +170,7 @@ export class DebugEvaluator extends Evaluator {
     // アサーション失敗情報
     private assertionFailed = false;
     private assertionFailureInfo: AssertionFailureInfo | null = null;
-    private shouldStepIntoNextCall: boolean = false;
+
     private logger: Logger;
 
     constructor(program: Program, logger?: Logger) {
@@ -204,17 +209,17 @@ export class DebugEvaluator extends Evaluator {
             }
         }
 
-        // メインプロシージャの実行コンテキストを設定
-        this.executionContextStack = [{
-            procedure: mainProc,
+        // メインコンテキストを作成
+        const mainContext: ExecutionContext = {
+            procedure: null,
             stmts: mainProc.body,
             currentIndex: 0
-        }];
-
+        };
+        this.executionContextStack.push(mainContext);
         this.initialized = true;
         this.isStopped = false;
         this.isPaused = false;
-        this.shouldStepIntoNextCall = false;
+
     }
 
     // ===== ブレークポイント API =====
@@ -255,7 +260,7 @@ export class DebugEvaluator extends Evaluator {
      * - if文はentry testで分岐
      * - from文はentry testでループ開始判定
      */
-    stepForwardDebug(): DebugExecutionState {
+    stepForwardDebug(stepMode: StepMode = StepMode.StepOver): DebugExecutionState {
         if (!this.initialized) {
             this.initialize();
         }
@@ -283,7 +288,7 @@ export class DebugEvaluator extends Evaluator {
         // 文実行ループ：ブロック終了するまで、または停止条件まで実行
         while (true) {
             // コンテキスト終了チェック
-            while (!context.isBackwardExecution && context.currentIndex >= context.stmts.length) {
+            while (context.indexDirection !== 'backward' && context.currentIndex >= context.stmts.length) {
                 // if文のブロック終了: exit testを評価
                 if (context.ifStatement) {
                     const ifStmt = context.ifStatement;
@@ -501,7 +506,7 @@ export class DebugEvaluator extends Evaluator {
 
             // 次の文を実行
             // 逆方向実行コンテキストの場合
-            if (context.isBackwardExecution) {
+            if (context.indexDirection === 'backward') {
                 // まだ文が残っている場合
                 if (context.currentIndex >= 0) {
                     const stmt = context.stmts[context.currentIndex];
@@ -512,7 +517,7 @@ export class DebugEvaluator extends Evaluator {
                         const callStmt = stmt as any;
                         const proc = program.procedures.find(p => p.name === callStmt.name);
 
-                        if (proc && (this.shouldStepIntoNextCall || this.breakpointManager.hasBreakpointInProcedure(proc))) {
+                        if (proc && (stepMode === StepMode.StepIn || this.breakpointManager.hasBreakpointInProcedure(proc))) {
                             this.setupProcedureCall(proc, callStmt.args);
 
                             // 親のインデックスは完了ロジックで自動的に更新されるため、ここでは変更しない
@@ -525,7 +530,7 @@ export class DebugEvaluator extends Evaluator {
                                 stmts: proc.body,
                                 currentIndex: proc.body.length - 1,
                                 args: callStmt.args,
-                                isBackwardExecution: true
+                                indexDirection: 'backward'
                             };
                             this.executionContextStack.push(newContext);
 
@@ -542,7 +547,7 @@ export class DebugEvaluator extends Evaluator {
                         const uncallStmt = stmt as any;
                         const proc = program.procedures.find(p => p.name === uncallStmt.name);
 
-                        if (proc && (this.shouldStepIntoNextCall || this.breakpointManager.hasBreakpointInProcedure(proc))) {
+                        if (proc && (stepMode === StepMode.StepIn || this.breakpointManager.hasBreakpointInProcedure(proc))) {
                             this.setupProcedureCall(proc, uncallStmt.args);
 
                             // 親のインデックスは完了ロジックで自動的に更新されるため、ここでは変更しない
@@ -555,7 +560,7 @@ export class DebugEvaluator extends Evaluator {
                                 stmts: proc.body,
                                 currentIndex: 0,
                                 args: uncallStmt.args,
-                                isBackwardExecution: false // Forward execution
+                                indexDirection: 'forward' // Forward execution
                             };
                             this.executionContextStack.push(newContext);
 
@@ -603,7 +608,7 @@ export class DebugEvaluator extends Evaluator {
                     // 親コンテキストのインデックスを進める
                     if (this.executionContextStack.length > 0) {
                         const parentContext = this.executionContextStack[this.executionContextStack.length - 1];
-                        if (parentContext.isBackwardExecution) {
+                        if (parentContext.indexDirection === 'backward') {
                             parentContext.currentIndex--;
                         } else {
                             parentContext.currentIndex++;
@@ -628,35 +633,54 @@ export class DebugEvaluator extends Evaluator {
                     throw new Error(`手続き ${callStmt.name} が見つかりません`);
                 }
 
-                const isBackward = context.isBackwardExecution;
-                this.setupProcedureCall(proc, callStmt.args);
+                if (proc.body.length > 0) {
+                    const hasBreakpoint = this.breakpointManager.hasBreakpointInProcedure(proc);
+                    const shouldStepIn = stepMode === StepMode.StepIn || hasBreakpoint;
 
-                context.currentIndex++;
-                context.pseudoLine = undefined;
+                    if (shouldStepIn) {
+                        this.setupProcedureCall(proc, callStmt.args);
 
-                if (isBackward) {
-                    const newContext: ExecutionContext = {
-                        procedure: proc,
-                        stmts: proc.body,
-                        currentIndex: proc.body.length - 1,
-                        args: callStmt.args,
-                        isBackwardExecution: true
-                    };
-                    this.executionContextStack.push(newContext);
-                } else {
-                    const newContext: ExecutionContext = {
-                        procedure: proc,
-                        stmts: proc.body,
-                        currentIndex: 0,
-                        args: callStmt.args
-                    };
-                    this.executionContextStack.push(newContext);
+                        context.currentIndex++;
+                        context.pseudoLine = undefined;
+
+                        // indexDirection undefined = 'forward' (default)
+                        const isBackward = (context.indexDirection as string) === 'backward';
+
+                        if (isBackward) {
+                            const newContext: ExecutionContext = {
+                                procedure: proc,
+                                stmts: proc.body,
+                                currentIndex: proc.body.length - 1,
+                                args: callStmt.args,
+                                indexDirection: 'backward'
+                            };
+                            this.executionContextStack.push(newContext);
+                        } else {
+                            const newContext: ExecutionContext = {
+                                procedure: proc,
+                                stmts: proc.body,
+                                currentIndex: 0,
+                                args: callStmt.args
+                            };
+                            this.executionContextStack.push(newContext);
+                        }
+
+                        if (this.checkBreakpoint(DirectionEnum.Forward)) {
+                            this.isPaused = true;
+                        }
+                        return this.getExecutionStateWithLog();
+                    } else {
+                        // Step Over
+                        try {
+                            this.evalStmtPublic(stmt, DirectionEnum.Forward);
+                            context.currentIndex++;
+                            return this.getExecutionStateWithLog();
+                        } catch (e: any) {
+                            this.handleAssertionError(e, stmt);
+                            return this.getExecutionStateWithLog();
+                        }
+                    }
                 }
-
-                if (this.checkBreakpoint(DirectionEnum.Forward)) {
-                    this.isPaused = true;
-                }
-                return this.getExecutionStateWithLog();
             }
             // uncall文: プロシージャの逆呼び出し
             else if (stmt.kind === 'uncall') {
@@ -667,11 +691,12 @@ export class DebugEvaluator extends Evaluator {
                     throw new Error(`手続き ${uncallStmt.name} が見つかりません`);
                 }
 
-                const isBackward = context.isBackwardExecution;
+                // indexDirection undefined = 'forward' (default)
+                const isBackward = (context.indexDirection as string) === 'backward';
 
                 if (proc.body.length > 0) {
                     const hasBreakpoint = this.breakpointManager.hasBreakpointInProcedure(proc);
-                    const shouldStepIn = this.shouldStepIntoNextCall || hasBreakpoint;
+                    const shouldStepIn = stepMode === StepMode.StepIn || hasBreakpoint;
 
                     if (shouldStepIn) {
                         this.setupProcedureCall(proc, uncallStmt.args);
@@ -692,7 +717,7 @@ export class DebugEvaluator extends Evaluator {
                                 stmts: proc.body,
                                 currentIndex: proc.body.length - 1,
                                 args: uncallStmt.args,
-                                isBackwardExecution: true
+                                indexDirection: 'backward'
                             };
                             this.executionContextStack.push(newContext);
                         }
@@ -845,7 +870,7 @@ export class DebugEvaluator extends Evaluator {
     /**
      * 1ステップ逆方向に実行
      */
-    stepBackwardDebug(): DebugExecutionState {
+    stepBackwardDebug(stepMode: StepMode = StepMode.StepOver): DebugExecutionState {
         if (!this.initialized) {
             throw new Error('プログラムがまだ初期化されていません');
         }
@@ -864,7 +889,7 @@ export class DebugEvaluator extends Evaluator {
 
         // 終了判定
         let finished = false;
-        if (context.isForwardExecution) {
+        if (context.indexDirection === 'forward') {
             // Forward execution (Uncall reversal): Check if index reached end
             if (context.currentIndex >= context.stmts.length) {
                 finished = true;
@@ -940,8 +965,7 @@ export class DebugEvaluator extends Evaluator {
                         currentIndex: fromStmt.doBlock.length,
                         fromStatement: fromStmt,
                         fromPhase: 'do',
-                        isForwardExecution: context.isForwardExecution,
-                        isBackwardExecution: context.isBackwardExecution
+                        indexDirection: context.indexDirection
                     };
                     this.executionContextStack.push(newContext);
 
@@ -989,7 +1013,7 @@ export class DebugEvaluator extends Evaluator {
             if (this.executionContextStack.length > 0) {
                 const parentContext = this.executionContextStack[this.executionContextStack.length - 1];
                 // 親の進行方向に応じてインデックスを更新
-                if (parentContext.isForwardExecution) {
+                if (parentContext.indexDirection === 'forward') {
                     // Forward実行中の親: Execute(i) -> Push Child -> Return.
                     // 子完了後、次の文に進める必要がある
                     parentContext.currentIndex++;
@@ -1013,7 +1037,7 @@ export class DebugEvaluator extends Evaluator {
 
         let stmt: Stmt;
 
-        if (context.isForwardExecution) {
+        if (context.indexDirection === 'forward') {
             // Forward: Execute(i) then i++
             stmt = context.stmts[context.currentIndex];
         } else {
@@ -1031,19 +1055,18 @@ export class DebugEvaluator extends Evaluator {
             if (proc && proc.body.length > 0) {
                 const hasBreakpoint = this.breakpointManager.hasBreakpointInProcedure(proc);
 
-                if (hasBreakpoint) {
+                if (stepMode === StepMode.StepIn || hasBreakpoint) {
                     this.setupProcedureCall(proc, callStmt.args);
 
                     // 親コンテキストがForward実行中なら、ネストされたcallもForward
                     // 親コンテキストがBackward実行中なら、callのundoはBackward
-                    const parentIsForward = context.isForwardExecution ?? false;
+                    const parentIsForward = context.indexDirection === 'forward';
                     const newContext: ExecutionContext = {
                         procedure: proc,
                         stmts: proc.body,
                         currentIndex: parentIsForward ? 0 : proc.body.length,
                         args: callStmt.args,
-                        isBackwardExecution: !parentIsForward,
-                        isForwardExecution: parentIsForward
+                        indexDirection: parentIsForward ? 'forward' : 'backward'
                     };
                     this.executionContextStack.push(newContext);
 
@@ -1053,7 +1076,7 @@ export class DebugEvaluator extends Evaluator {
                     return this.getExecutionStateWithLog(DirectionEnum.Backward);
                 } else {
                     // Step Over: 親の方向に応じた実行
-                    const executionDir = context.isForwardExecution ? DirectionEnum.Forward : DirectionEnum.Backward;
+                    const executionDir = context.indexDirection === 'forward' ? DirectionEnum.Forward : DirectionEnum.Backward;
                     this.evalStmtPublic(stmt, executionDir);
                 }
             }
@@ -1066,19 +1089,18 @@ export class DebugEvaluator extends Evaluator {
             if (proc && proc.body.length > 0) {
                 const hasBreakpoint = this.breakpointManager.hasBreakpointInProcedure(proc);
 
-                if (hasBreakpoint) {
+                if (stepMode === StepMode.StepIn || hasBreakpoint) {
                     this.setupProcedureCall(proc, uncallStmt.args);
 
                     // uncallはcallの反転なので、親のisForwardExecutionを反転
-                    const parentIsForward = context.isForwardExecution ?? false;
+                    const parentIsForward = (context.indexDirection ?? 'backward') === 'forward';
                     const uncallIsForward = !parentIsForward;
                     const newContext: ExecutionContext = {
                         procedure: proc,
                         stmts: proc.body,
                         currentIndex: uncallIsForward ? 0 : proc.body.length,
                         args: uncallStmt.args,
-                        isForwardExecution: uncallIsForward,
-                        isBackwardExecution: !uncallIsForward
+                        indexDirection: uncallIsForward ? 'forward' : 'backward'
                     };
                     this.executionContextStack.push(newContext);
 
@@ -1088,7 +1110,7 @@ export class DebugEvaluator extends Evaluator {
                     return this.getExecutionStateWithLog(DirectionEnum.Backward);
                 } else {
                     // Step Over: 親の方向に応じた実行（uncallなので反転して渡す）
-                    const executionDir = context.isForwardExecution ? DirectionEnum.Forward : DirectionEnum.Backward;
+                    const executionDir = context.indexDirection === 'forward' ? DirectionEnum.Forward : DirectionEnum.Backward;
                     this.evalStmtPublic(stmt, executionDir);
                 }
             }
@@ -1102,11 +1124,11 @@ export class DebugEvaluator extends Evaluator {
             const newContext: ExecutionContext = {
                 procedure: null,
                 stmts: blockToExecute,
-                currentIndex: context.isForwardExecution ? 0 : blockToExecute.length,
+                currentIndex: context.indexDirection === 'forward' ? 0 : blockToExecute.length,
                 ifStatement: ifStmt,
                 thenBranchTaken: thenBranchTaken,
-                isForwardExecution: context.isForwardExecution,
-                isBackwardExecution: context.isBackwardExecution
+                pseudoLine: thenBranchTaken ? ifStmt.thenLine : ifStmt.elseLine,
+                indexDirection: context.indexDirection
             };
             this.executionContextStack.push(newContext);
 
@@ -1120,10 +1142,9 @@ export class DebugEvaluator extends Evaluator {
             const newContext: ExecutionContext = {
                 procedure: null,
                 stmts: localStmt.body,
-                currentIndex: context.isForwardExecution ? 0 : localStmt.body.length,
+                currentIndex: context.indexDirection === 'forward' ? 0 : localStmt.body.length,
                 localStatement: localStmt,
-                isForwardExecution: context.isForwardExecution,
-                isBackwardExecution: context.isBackwardExecution
+                indexDirection: context.indexDirection
             };
             this.executionContextStack.push(newContext);
 
@@ -1153,7 +1174,7 @@ export class DebugEvaluator extends Evaluator {
         }
         else {
             // 実行方向を決定して直接渡す（ステートレス）
-            const executionDirection = context.isForwardExecution
+            const executionDirection = context.indexDirection === 'forward'
                 ? DirectionEnum.Forward
                 : DirectionEnum.Backward;
 
@@ -1161,7 +1182,7 @@ export class DebugEvaluator extends Evaluator {
         }
 
         // Forwardの場合、実行後に進める
-        if (context.isForwardExecution) {
+        if (context.indexDirection === 'forward') {
             context.currentIndex++;
         }
 
@@ -1232,9 +1253,7 @@ export class DebugEvaluator extends Evaluator {
         }
 
         this.isPaused = false;
-        this.shouldStepIntoNextCall = true;
-        const result = this.stepForwardDebug();
-        this.shouldStepIntoNextCall = false;
+        const result = this.stepForwardDebug(StepMode.StepIn);
 
         return result;
     }

@@ -1,0 +1,9 @@
+procedure sub()
+    local int a = 10
+    a += 1
+    delocal int a = 11
+
+procedure main()
+    call sub()
+    local int b = 20
+    delocal int b = 20
