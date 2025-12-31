@@ -1,6 +1,6 @@
 
 import { parseJanus } from './parser';
-import { DebugEvaluator } from './debug-evaluator';
+import { DebugEvaluator, StepMode } from './debug-evaluator';
 import { Evaluator, DirectionEnum } from './evaluator';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -22,7 +22,7 @@ async function verify() {
         const state = evaluator.getExecutionState();
         if (state.currentLine === 16) break; // End of file (approx)
 
-        evaluator.stepForwardDebug();
+        evaluator.step(StepMode.StepOver, DirectionEnum.Forward);
         const nextState = evaluator.getExecutionState();
         const x = evaluator.getVariable('x');
         const y = evaluator.getVariable('y');
@@ -39,7 +39,7 @@ async function verify() {
     console.log('--- Backward Execution ---');
     steps = 0;
     while (!evaluator.getExecutionState().isStopped && steps < 100) {
-        evaluator.stepBackwardDebug();
+        evaluator.step(StepMode.StepOver, DirectionEnum.Backward);
         const state = evaluator.getExecutionState();
         const x = evaluator.getVariable('x');
         const y = evaluator.getVariable('y');

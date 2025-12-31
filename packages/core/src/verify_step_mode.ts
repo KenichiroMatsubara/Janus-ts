@@ -1,4 +1,5 @@
 import { DebugEvaluator, StepMode } from './debug-evaluator';
+import { DirectionEnum } from './evaluator';
 import { parseJanus } from './parser';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -12,7 +13,7 @@ function runTest() {
 
     console.log('--- Step Over Test ---');
     const evaluatorOver = new DebugEvaluator(program);
-    evaluatorOver.stepForwardDebug(StepMode.StepOver); // step sub()
+    evaluatorOver.step(StepMode.StepOver, DirectionEnum.Forward); // step sub()
     let stateOver = evaluatorOver.getExecutionState();
     console.log(`Step 1 (Over): Line ${stateOver.currentLine}`);
 
@@ -22,7 +23,7 @@ function runTest() {
 
     console.log('--- Step In Test ---');
     const evaluatorIn = new DebugEvaluator(program);
-    evaluatorIn.stepForwardDebug(StepMode.StepIn); // step sub()
+    evaluatorIn.step(StepMode.StepIn, DirectionEnum.Forward); // step sub()
     let stateIn = evaluatorIn.getExecutionState();
     console.log(`Step 1 (In): Line ${stateIn.currentLine}`);
 

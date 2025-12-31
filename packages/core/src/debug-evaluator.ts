@@ -260,7 +260,7 @@ export class DebugEvaluator extends Evaluator {
      * - if文はentry testで分岐
      * - from文はentry testでループ開始判定
      */
-    stepForwardDebug(stepMode: StepMode = StepMode.StepOver): DebugExecutionState {
+    public step(mode: StepMode, direction: DirectionEnum): DebugExecutionState {
         if (!this.initialized) {
             this.initialize();
         }
@@ -276,6 +276,19 @@ export class DebugEvaluator extends Evaluator {
         }
 
         this.isPaused = false;
+
+        if (direction === DirectionEnum.Forward) {
+            return this._stepForward(mode);
+        } else {
+            return this._stepBackward(mode);
+        }
+    }
+
+    /**
+     * 前方へのステップ実行 (内部用)
+     */
+    private _stepForward(stepMode: StepMode = StepMode.StepOver): DebugExecutionState {
+        // 実行コンテキストスタックが空なら終了
 
         // 実行コンテキストスタックが空なら終了
         if (this.executionContextStack.length === 0) {
@@ -868,18 +881,9 @@ export class DebugEvaluator extends Evaluator {
     }
 
     /**
-     * 1ステップ逆方向に実行
+     * 後方へのステップ実行 (内部用)
      */
-    stepBackwardDebug(stepMode: StepMode = StepMode.StepOver): DebugExecutionState {
-        if (!this.initialized) {
-            throw new Error('プログラムがまだ初期化されていません');
-        }
-
-        if (this.assertionFailed) {
-            this.assertionFailed = false;
-            this.assertionFailureInfo = null;
-        }
-
+    private _stepBackward(stepMode: StepMode = StepMode.StepOver): DebugExecutionState {
         if (this.executionContextStack.length === 0) {
             this.isStopped = true;
             return this.getExecutionStateWithLog(DirectionEnum.Backward);
@@ -1212,7 +1216,7 @@ export class DebugEvaluator extends Evaluator {
         }
 
         while (!this.isStopped && !this.isPaused && !this.pauseRequested) {
-            this.stepForwardDebug();
+            this._stepForward(StepMode.StepOver);
         }
 
         if (this.pauseRequested) {
@@ -1232,7 +1236,7 @@ export class DebugEvaluator extends Evaluator {
         this.pauseRequested = false;
 
         while (this.executionContextStack.length > 0 && !this.isPaused && !this.pauseRequested) {
-            this.stepBackwardDebug();
+            this._stepBackward(StepMode.StepOver);
         }
 
         if (this.pauseRequested) {
@@ -1253,9 +1257,8 @@ export class DebugEvaluator extends Evaluator {
         }
 
         this.isPaused = false;
-        const result = this.stepForwardDebug(StepMode.StepIn);
-
-        return result;
+        // 常に前方へのステップインとして処理
+        return this.step(StepMode.StepIn, DirectionEnum.Forward);
     }
 
     public stepOutDebug(): DebugExecutionState {
@@ -1271,7 +1274,9 @@ export class DebugEvaluator extends Evaluator {
         const initialDepth = this.executionContextStack.length;
 
         while (!this.isStopped && this.executionContextStack.length >= initialDepth) {
-            this.stepForwardDebug();
+            this._stepForward(StepMode.StepOut); // StepOut mode effectively behaves as step over repeatedly? No, we step forward until stack depth decreases.
+            // Currently stepForwardDebug doesn't handle StepOut mode specifically, so passing it is fine (it defaults to Over behavior unless it's call).
+            // Actually context.length check handles the loop.
         }
 
         return this.getExecutionStateWithLog();

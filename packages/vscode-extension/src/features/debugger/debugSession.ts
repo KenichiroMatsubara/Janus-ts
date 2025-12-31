@@ -1,7 +1,7 @@
 ﻿import { readFileSync } from 'fs';
 import * as path from 'path';
 import { parseJanus, Program } from '@janus-ts/core';
-import { DebugEvaluator, Logger } from '@janus-ts/core';
+import { DebugEvaluator, Logger, StepMode, DirectionEnum } from '@janus-ts/core';
 
 export interface ExecutionState {
     line: number;
@@ -103,7 +103,7 @@ export class JanusDebugSession {
         if (!this._evaluator || !this._isRunning) {
             return { stopped: true, terminated: true };
         }
-        const state = this._evaluator.stepForwardDebug();
+        const state = this._evaluator.step(StepMode.StepOver, DirectionEnum.Forward);
 
         // アサーション失敗チェック
         const assertionInfo = this._evaluator.getAssertionFailureInfo();
@@ -131,7 +131,7 @@ export class JanusDebugSession {
         if (!this._evaluator || !this._isRunning) {
             return { stopped: true, terminated: true };
         }
-        const state = this._evaluator.stepBackwardDebug();
+        const state = this._evaluator.step(StepMode.StepOver, DirectionEnum.Backward);
 
         // アサーション失敗チェック
         const assertionInfo = this._evaluator.getAssertionFailureInfo();

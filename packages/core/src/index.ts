@@ -10,8 +10,8 @@ import * as fs from 'fs';
 
 // 外部から使用するためのエクスポート
 export { Parser, parseJanus } from './parser.js';
-export { Evaluator } from './evaluator.js';
-export { DebugEvaluator, AssertionFailureInfo } from './debug-evaluator.js';
+export { Evaluator, DirectionEnum } from './evaluator.js';
+export { DebugEvaluator, AssertionFailureInfo, StepMode } from './debug-evaluator.js';
 export { Logger } from './logger.js';
 export { Debugger } from './debugger.js';
 export * from './ast.js';

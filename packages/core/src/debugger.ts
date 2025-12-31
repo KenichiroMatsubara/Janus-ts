@@ -5,7 +5,8 @@
 
 import * as readline from 'readline';
 import { parseJanus } from './parser.js';
-import { DebugEvaluator } from './debug-evaluator.js';
+import { DebugEvaluator, StepMode } from './debug-evaluator.js';
+import { DirectionEnum } from './evaluator.js';
 import { Program } from './ast.js';
 
 /**
@@ -134,7 +135,7 @@ export class Debugger {
      */
     private stepForward(): void {
         try {
-            const state = this.evaluator.stepForwardDebug();
+            const state = this.evaluator.step(StepMode.StepOver, DirectionEnum.Forward);
 
             if (state.isStopped) {
                 console.log('プログラムの終端に到達しました。');
@@ -153,7 +154,7 @@ export class Debugger {
      */
     private stepBackward(): void {
         try {
-            const state = this.evaluator.stepBackwardDebug();
+            const state = this.evaluator.step(StepMode.StepOver, DirectionEnum.Backward);
             console.log(`ステップ ${state.currentStmtIndex} に戻りました。`);
             this.printCurrentLine(state.currentLine);
             this.printStore();
