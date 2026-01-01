@@ -6,8 +6,8 @@ import { Expr, Stmt, Program, Lval, BinaryOp, ModOp } from './ast';
  * 実行方向
  */
 export enum DirectionEnum {
-    Forward = 1,
-    Backward = 2,
+    Forward = 0,
+    Backward = 1,
 }
 
 /**

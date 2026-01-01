@@ -265,8 +265,8 @@ impl Parser {
         while self.check(TokenType::Keyword, Some("int"))
             || self.check(TokenType::Keyword, Some("stack"))
         {
-            let decl = self.parse_var_decl()?;
-            local_vars.push(decl);
+            let decls = self.parse_var_decls()?;
+            local_vars.extend(decls);
         }
 
         let body = self.parse_block(&["procedure"])?;
@@ -588,6 +588,74 @@ impl Parser {
             }
             _ => Err(format!("予期しない型: {}", type_token.value)),
         }
+    }
+
+    /// Parse comma-separated variable declarations: `int x, y, z`
+    fn parse_var_decls(&mut self) -> Result<Vec<VarDecl>, String> {
+        let type_token = self.advance();
+        let type_str = type_token.value.clone();
+        let mut decls = Vec::new();
+
+        loop {
+            let name = self.expect(TokenType::Identifier, None)?.value;
+
+            let decl = match type_str.as_str() {
+                "int" => {
+                    if self.match_token(TokenType::Operator, Some("[")) {
+                        let size = Box::new(self.parse_expression()?);
+                        self.expect(TokenType::Operator, Some("]"))?;
+
+                        let mut initial = None;
+                        if self.match_token(TokenType::Operator, Some("=")) {
+                            self.expect(TokenType::Operator, Some("{"))?;
+                            let mut values = Vec::new();
+                            if !self.check(TokenType::Operator, Some("}")) {
+                                loop {
+                                    let val = if self.match_token(TokenType::Operator, Some("-")) {
+                                        let n_token = self.expect(TokenType::Number, None)?;
+                                        let n: BigInt = n_token
+                                            .value
+                                            .parse()
+                                            .map_err(|_| "数値パースエラー")?;
+                                        -n
+                                    } else {
+                                        let n_token = self.expect(TokenType::Number, None)?;
+                                        n_token.value.parse().map_err(|_| "数値パースエラー")?
+                                    };
+                                    values.push(val);
+                                    if !self.match_token(TokenType::Operator, Some(",")) {
+                                        break;
+                                    }
+                                }
+                            }
+                            self.expect(TokenType::Operator, Some("}"))?;
+                            initial = Some(values);
+                        }
+                        VarDecl::Array {
+                            name,
+                            size,
+                            initial,
+                        }
+                    } else {
+                        VarDecl::Int { name }
+                    }
+                }
+                "stack" => {
+                    if self.match_token(TokenType::Operator, Some("=")) {
+                        self.expect(TokenType::Keyword, Some("nil"))?;
+                    }
+                    VarDecl::Stack { name }
+                }
+                _ => return Err(format!("予期しない型: {}", type_str)),
+            };
+            decls.push(decl);
+
+            if !self.match_token(TokenType::Operator, Some(",")) {
+                break;
+            }
+        }
+
+        Ok(decls)
     }
 
     fn parse_push(&mut self) -> Result<Stmt, String> {

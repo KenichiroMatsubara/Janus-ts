@@ -79,8 +79,13 @@
     "languages": [
       {
         "id": "janus",
-        "extensions": [".ja"],
-        "aliases": ["Janus", "janus"],
+        "extensions": [
+          ".ja"
+        ],
+        "aliases": [
+          "Janus",
+          "janus"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],
@@ -116,6 +121,16 @@
           "type": "boolean",
           "default": true,
           "description": "Enable/disable Run and Debug buttons at the top of files",
+          "scope": "resource"
+        },
+        "janus.debugger.backend": {
+          "type": "string",
+          "enum": [
+            "typescript",
+            "wasm"
+          ],
+          "default": "typescript",
+          "description": "Select the backend implementation for the debugger.",
           "scope": "resource"
         }
       }
@@ -164,6 +179,7 @@
   },
   "dependencies": {
     "@janus-ts/core": "^0.1.0",
+    "janus-core-wasm": "file:../core-wasm/pkg",
     "@vscode/debugadapter": "^1.68.0"
   },
   "devDependencies": {

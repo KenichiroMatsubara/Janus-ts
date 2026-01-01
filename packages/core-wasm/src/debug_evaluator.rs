@@ -14,6 +14,37 @@ use wasm_bindgen::prelude::*;
 // 既にast.rsやevaluator.rsにある定義を再利用するが、
 // DebugEvaluator固有の構造体はここで定義する。
 
+#[derive(Serialize)]
+pub struct ExecutionStateView {
+    pub current_line: u32,
+    pub current_procedure: String,
+    pub current_stmt_index: u32,
+    pub direction: u8, // 0=Forward, 1=Backward
+    pub is_stopped: bool,
+    pub is_paused: bool,
+    pub call_stack: Vec<CallStackEntryView>,
+    pub global_store: Vec<VariableView>,
+    pub scopes: Vec<ScopeView>,
+}
+
+#[derive(Serialize)]
+pub struct CallStackEntryView {
+    pub procedure: String,
+    pub line: u32,
+}
+
+#[derive(Serialize)]
+pub struct VariableView {
+    pub name: String,
+    pub value: String, // JSON representation of bigint or array
+}
+
+#[derive(Serialize)]
+pub struct ScopeView {
+    pub depth: u32,
+    pub variables: Vec<VariableView>,
+}
+
 /// ステップ実行モード
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepMode {
@@ -129,6 +160,10 @@ impl BreakpointManager {
         self.breakpoints.remove(&line).is_some()
     }
 
+    pub fn has_breakpoint(&self, line: u32) -> bool {
+        self.breakpoints.contains_key(&line) && self.breakpoints.get(&line).unwrap().enabled
+    }
+
     pub fn should_break(&self, line: u32, direction: Direction) -> bool {
         if let Some(bp) = self.breakpoints.get(&line) {
             if !bp.enabled {
@@ -241,6 +276,84 @@ impl DebugEvaluator {
         result.trim_end().to_string()
     }
 
+    pub fn get_execution_state(&self) -> Result<JsValue, String> {
+        let (current_line, current_procedure) =
+            if let Some(ctx) = self.execution_context_stack.last() {
+                let line = if ctx.current_index < ctx.stmts.len() {
+                    get_stmt_line(&ctx.stmts[ctx.current_index]).unwrap_or(0)
+                } else {
+                    ctx.pseudo_line.unwrap_or(0)
+                };
+                let proc = ctx
+                    .procedure
+                    .as_ref()
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| "main".to_string());
+                (line, proc)
+            } else {
+                (0, "main".to_string())
+            };
+
+        let mut call_stack = Vec::new();
+        for ctx in self.execution_context_stack.iter() {
+            if let Some(proc) = &ctx.procedure {
+                call_stack.push(CallStackEntryView {
+                    procedure: proc.name.clone(),
+                    line: 0,
+                });
+            }
+        }
+
+        // Build global store
+        let global_store: Vec<VariableView> = self
+            .evaluator
+            .state
+            .store
+            .iter()
+            .map(|(name, val)| VariableView {
+                name: name.clone(),
+                value: format!("{}", val),
+            })
+            .collect();
+
+        // Build scopes
+        let scopes: Vec<ScopeView> = self
+            .evaluator
+            .state
+            .scope_stack
+            .iter()
+            .enumerate()
+            .map(|(i, scope)| ScopeView {
+                depth: (i + 1) as u32,
+                variables: scope
+                    .iter()
+                    .map(|(name, val)| VariableView {
+                        name: name.clone(),
+                        value: format!("{}", val),
+                    })
+                    .collect(),
+            })
+            .collect();
+
+        let view = ExecutionStateView {
+            current_line,
+            current_procedure,
+            current_stmt_index: self
+                .execution_context_stack
+                .last()
+                .map(|ctx| ctx.current_index as u32)
+                .unwrap_or(0),
+            direction: 0, // Forward default for this method
+            is_stopped: self.is_stopped,
+            is_paused: self.is_paused,
+            call_stack,
+            global_store,
+            scopes,
+        };
+
+        serde_wasm_bindgen::to_value(&view).map_err(|e| e.to_string())
+    }
+
     pub fn new(source: &str) -> Result<DebugEvaluator, String> {
         let program = crate::parser::parse_janus(source)?;
         let evaluator = Evaluator::new(program);
@@ -255,34 +368,129 @@ impl DebugEvaluator {
         })
     }
 
-    pub fn step(&mut self, mode_str: &str, direction_str: &str) -> Result<String, String> {
-        let mode = match mode_str {
-            "stepIn" => StepMode::StepIn,
-            "stepOver" => StepMode::StepOver,
-            "stepOut" => StepMode::StepOut,
-            _ => return Err("Invalid step mode".to_string()),
+    /// Step execution with numeric mode and direction.
+    /// mode: 0=StepIn, 1=StepOver, 2=StepOut
+    /// direction: 0=Forward, 1=Backward
+    /// Returns: ExecutionStateView as JsValue
+    pub fn step(&mut self, mode: u8, direction: u8) -> Result<JsValue, String> {
+        let step_mode = match mode {
+            0 => StepMode::StepIn,
+            1 => StepMode::StepOver,
+            2 => StepMode::StepOut,
+            _ => return Err(format!("Invalid step mode: {}", mode)),
         };
-        let direction = match direction_str {
-            "forward" => Direction::Forward,
-            "backward" => Direction::Backward,
-            _ => return Err("Invalid direction".to_string()),
+        let dir = match direction {
+            0 => Direction::Forward,
+            1 => Direction::Backward,
+            _ => return Err(format!("Invalid direction: {}", direction)),
         };
 
         if !self.initialized {
             self.initialize()?;
         }
 
-        if self.is_stopped {
-            return Ok("STOPPED".to_string());
+        if !self.is_stopped {
+            self.is_paused = false;
+
+            if dir == Direction::Forward {
+                let _ = self.step_forward(step_mode);
+            } else {
+                let _ = self.step_instruction_backward();
+            }
         }
 
-        self.is_paused = false;
+        // Build and return full execution state
+        self.build_execution_state(dir)
+    }
 
-        if direction == Direction::Forward {
-            self.step_forward(mode)
-        } else {
-            self.step_backward(mode)
-        }
+    fn build_execution_state(&self, direction: Direction) -> Result<JsValue, String> {
+        // Calculate current line and procedure
+        let (current_line, current_procedure) =
+            if let Some(ctx) = self.execution_context_stack.last() {
+                let line = if let Some(pseudo) = ctx.pseudo_line {
+                    pseudo
+                } else if ctx.current_index < ctx.stmts.len() {
+                    get_stmt_line(&ctx.stmts[ctx.current_index]).unwrap_or(0)
+                } else {
+                    0
+                };
+                let proc = ctx
+                    .procedure
+                    .as_ref()
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| "main".to_string());
+                (line, proc)
+            } else {
+                (0, "main".to_string())
+            };
+
+        let current_stmt_index = self
+            .execution_context_stack
+            .last()
+            .map(|ctx| ctx.current_index as u32)
+            .unwrap_or(0);
+
+        // Build call stack
+        let call_stack: Vec<CallStackEntryView> = self
+            .execution_context_stack
+            .iter()
+            .filter_map(|ctx| {
+                ctx.procedure.as_ref().map(|proc| CallStackEntryView {
+                    procedure: proc.name.clone(),
+                    line: 0, // TODO: track call site line
+                })
+            })
+            .collect();
+
+        // Build global store
+        let global_store: Vec<VariableView> = self
+            .evaluator
+            .state
+            .store
+            .iter()
+            .map(|(name, val)| VariableView {
+                name: name.clone(),
+                value: format!("{}", val),
+            })
+            .collect();
+
+        // Build scopes
+        let scopes: Vec<ScopeView> = self
+            .evaluator
+            .state
+            .scope_stack
+            .iter()
+            .enumerate()
+            .map(|(i, scope)| ScopeView {
+                depth: (i + 1) as u32,
+                variables: scope
+                    .iter()
+                    .map(|(name, val)| VariableView {
+                        name: name.clone(),
+                        value: format!("{}", val),
+                    })
+                    .collect(),
+            })
+            .collect();
+
+        let state = ExecutionStateView {
+            current_line,
+            current_procedure,
+            current_stmt_index,
+            direction: if direction == Direction::Forward {
+                0
+            } else {
+                1
+            },
+            is_stopped: self.is_stopped,
+            is_paused: self.is_paused,
+            call_stack,
+            global_store,
+            scopes,
+        };
+
+        serde_wasm_bindgen::to_value(&state)
+            .map_err(|e| format!("Failed to serialize state: {}", e))
     }
 }
 
@@ -327,178 +535,253 @@ impl DebugEvaluator {
             return Ok("STOPPED".to_string());
         }
 
-        // Loop until pause condition or step complete
-        // Simplified Logic: Execute one unit of work.
-        // If "StepOver", we might need to loop multiple times if we enter a procedure/block.
-        // BUT for a primitive Step API, usually we execute until the line changes or we break.
-        // Here, we'll try to execute one "step" logic from TS.
+        match mode {
+            StepMode::StepIn => {
+                // Execute until line changes or stops
+                let start_ctx_len = self.execution_context_stack.len();
+                let start_line = self.get_current_line_val(); // Helper needed
 
-        // TS implementation loops inside stepForward.
-        // Rust Wasm calls are synchronous. We should execute until paused or stopped.
+                loop {
+                    let status = self.step_instruction_forward(mode)?;
+                    if status != "RUNNING" || self.is_paused {
+                        return Ok(status);
+                    }
 
-        loop {
-            if self.execution_context_stack.is_empty() {
-                self.is_stopped = true;
-                return Ok("STOPPED".to_string());
-            }
-
-            // Note: split_at_mut or similar logic needed to access stack top
-            // Since we need to push/pop, we can't hold a reference to stack top easily while mutating self.
-            // We'll pop or clone index.
-
-            let stack_len = self.execution_context_stack.len();
-            let mut context = self.execution_context_stack[stack_len - 1].clone();
-
-            // Check context bounds (Handling block end)
-            // If current_index >= stmts.len...
-
-            // NOTE: This logic is complex to port directly because TS logic is monolithic.
-            // I'll implement cases based on context state.
-
-            // 1. Context Completed? (Forward)
-            if context.index_direction == Direction::Forward
-                && context.current_index >= context.stmts.len()
-            {
-                // Handle Loop/If/Local end
-                if let Some(if_state) = &context.if_state {
-                    // If block end. Check assertions?
-                    self.execution_context_stack.pop();
-
-                    // In TS, we check assertions here.
-                    // And pseudoLine for 'fi'.
-                    // For simplicity, just pop and continue.
-                    continue;
-                } else if let Some(from_state) = &context.from_state {
-                    // Handle from loop logic (Do -> Loop, Loop -> check -> Do)
-                    let from_stmt = from_state.stmt.clone(); // Clone for logic
-                    self.execution_context_stack.pop();
-
-                    if from_state.phase == FromPhase::Do {
-                        // End of Do block. Evaluate Until condition.
-                        if let Stmt::From {
-                            exit_test,
-                            loop_block,
-                            ..
-                        } = &from_stmt
-                        {
-                            let cond = self.evaluator.eval_expr(exit_test)?;
-                            if cond != num_bigint::BigInt::from(0) {
-                                // Exit loop. (Done, popped)
-                                continue;
-                            } else {
-                                // Enter loop block
-                                let new_ctx = ExecutionContext {
-                                    procedure: None,
-                                    stmts: loop_block.clone(),
-                                    current_index: 0,
-                                    args: None,
-                                    context_type: ContextType::Block,
-                                    if_state: None,
-                                    from_state: Some(FromState {
-                                        stmt: from_stmt.clone(),
-                                        phase: FromPhase::Loop,
-                                    }),
-                                    local_state: None,
-                                    pseudo_line: None, // Could set line
-                                    index_direction: Direction::Forward,
-                                };
-                                self.execution_context_stack.push(new_ctx);
-                                // Breakpoint check?
-                                if self.check_breakpoint(Direction::Forward) {
-                                    self.is_paused = true;
-                                    return Ok("PAUSED".to_string());
-                                }
-                                return Ok("RUNNING".to_string());
-                            }
+                    // Stop if line changed in the same context
+                    if self.execution_context_stack.len() == start_ctx_len {
+                        let current_line = self.get_current_line_val();
+                        if current_line != start_line && current_line != 0 {
+                            // 0 means no line info
+                            return Ok("RUNNING".to_string());
                         }
-                    } else {
-                        // End of Loop block. Check Entry condition (Assert). Loop back to Do.
-                        // ... logic ...
-                        // Just loop back to Do for now.
-                        let new_ctx = ExecutionContext {
-                            procedure: None,
-                            stmts: if let Stmt::From { do_block, .. } = &from_stmt {
-                                do_block.clone()
-                            } else {
-                                vec![]
-                            },
-                            current_index: 0,
-                            args: None,
-                            context_type: ContextType::Block,
-                            if_state: None,
-                            from_state: Some(FromState {
-                                stmt: from_stmt.clone(),
-                                phase: FromPhase::Do,
-                            }),
-                            local_state: None,
-                            pseudo_line: None,
-                            index_direction: Direction::Forward,
-                        };
-                        self.execution_context_stack.push(new_ctx);
-                        if self.check_breakpoint(Direction::Forward) {
-                            self.is_paused = true;
-                            return Ok("PAUSED".to_string());
-                        }
+                    }
+                    // If stack grew (Call), we are inside, so we stop (StepIn)
+                    if self.execution_context_stack.len() > start_ctx_len {
                         return Ok("RUNNING".to_string());
                     }
-                } else if let Some(local_state) = &context.local_state {
-                    // Local block end. Verify delocal. Pop scope.
-                    if let Stmt::Local {
-                        ref decls,
-                        ref exit_exprs,
+                }
+            }
+            StepMode::StepOver => {
+                let initial_depth = self.execution_context_stack.len();
+                loop {
+                    let status = self.step_instruction_forward(mode)?;
+                    if status != "RUNNING" || self.is_paused {
+                        return Ok(status);
+                    }
+
+                    // If we returned to initial depth (or less), we stepped over.
+                    // But we also need to ensure we moved to a new line or completed the stmt.
+                    // For Call, step_instruction pushes context (depth++).
+                    // We continue loop.
+                    // When proc returns, depth becomes initial_depth.
+
+                    if self.execution_context_stack.len() < initial_depth {
+                        // Returned from current context
+                        return Ok("RUNNING".to_string());
+                    }
+
+                    if self.execution_context_stack.len() == initial_depth {
+                        // Check if we advanced past the instruction
+                        // step_instruction_forward increments index.
+                        // So if we are back at same depth, we likely moved to next stmt.
+                        return Ok("RUNNING".to_string());
+                    }
+                }
+            }
+            StepMode::StepOut => {
+                let initial_depth = self.execution_context_stack.len();
+                if initial_depth <= 1 {
+                    // Can't step out of main
+                    return self.step_forward(StepMode::StepOver);
+                }
+
+                loop {
+                    let status = self.step_instruction_forward(mode)?;
+                    if status != "RUNNING" || self.is_paused {
+                        return Ok(status);
+                    }
+                    if self.execution_context_stack.len() < initial_depth {
+                        return Ok("RUNNING".to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    fn step_instruction_forward(&mut self, mode: StepMode) -> Result<String, String> {
+        if self.execution_context_stack.is_empty() {
+            self.is_stopped = true;
+            return Ok("STOPPED".to_string());
+        }
+
+        // Loop execution for ONE instruction limit?
+        // Actually step_instruction should just be the body of old step_forward, returning after one context op.
+
+        // Simplified Logic: Execute one unit of work.
+        // We removed the 'loop' from old step_forward and just execute once.
+
+        let stack_len = self.execution_context_stack.len();
+        // Since we need to access self mutably, we clone context fields needed or just index.
+        let mut context = self.execution_context_stack[stack_len - 1].clone();
+
+        // 1. Context Completed? (Forward)
+        if context.index_direction == Direction::Forward
+            && context.current_index >= context.stmts.len()
+        {
+            // Handle Loop/If/Local end
+            if let Some(if_state) = &context.if_state {
+                // If block end. Check assertions?
+                self.execution_context_stack.pop();
+                return Ok("RUNNING".to_string());
+            } else if let Some(from_state) = &context.from_state {
+                // Handle from loop logic (Do -> Loop, Loop -> check -> Do)
+                let from_stmt = from_state.stmt.clone(); // Clone for logic
+                self.execution_context_stack.pop();
+
+                if from_state.phase == FromPhase::Do {
+                    // End of Do block. Evaluate Until condition.
+                    if let Stmt::From {
+                        exit_test,
+                        loop_block,
                         ..
-                    } = local_state.stmt
+                    } = &from_stmt
                     {
-                        for (i, decl) in decls.iter().enumerate() {
-                            if let Some(Some(expr)) = exit_exprs.get(i) {
-                                let name = match decl {
-                                    VarDecl::Int { name }
-                                    | VarDecl::Stack { name }
-                                    | VarDecl::Array { name, .. } => name,
-                                };
-                                let val = self
-                                    .evaluator
-                                    .get_var(name)
-                                    .ok_or(format!("Local var {} missing at delocal", name))?
-                                    .as_int()?;
-                                let expected = self.evaluator.eval_expr(expr.as_ref())?.as_int()?;
-                                if val != expected {
-                                    return Err(format!(
-                                        "Delocal verify failed for {}. Expected {}, Actual {}",
-                                        name, expected, val
-                                    ));
-                                }
+                        let cond = self.evaluator.eval_expr(exit_test)?;
+                        if cond != num_bigint::BigInt::from(0) {
+                            // Exit loop. (Done, popped)
+                            return Ok("RUNNING".to_string());
+                        } else {
+                            // Enter loop block
+                            let new_ctx = ExecutionContext {
+                                procedure: None,
+                                stmts: loop_block.clone(),
+                                current_index: 0,
+                                args: None,
+                                context_type: ContextType::Block,
+                                if_state: None,
+                                from_state: Some(FromState {
+                                    stmt: from_stmt.clone(),
+                                    phase: FromPhase::Loop,
+                                }),
+                                local_state: None,
+                                pseudo_line: None, // Could set line
+                                index_direction: Direction::Forward,
+                            };
+                            self.execution_context_stack.push(new_ctx);
+                            // Breakpoint check?
+                            if self.check_breakpoint(Direction::Forward) {
+                                self.is_paused = true;
+                                return Ok("PAUSED".to_string());
+                            }
+                            return Ok("RUNNING".to_string());
+                        }
+                    }
+                } else {
+                    // End of Loop block. Check Entry condition (Assert). Loop back to Do.
+                    // ... logic ...
+                    // Just loop back to Do for now.
+                    let new_ctx = ExecutionContext {
+                        procedure: None,
+                        stmts: if let Stmt::From { do_block, .. } = &from_stmt {
+                            do_block.clone()
+                        } else {
+                            vec![]
+                        },
+                        current_index: 0,
+                        args: None,
+                        context_type: ContextType::Block,
+                        if_state: None,
+                        from_state: Some(FromState {
+                            stmt: from_stmt.clone(),
+                            phase: FromPhase::Do,
+                        }),
+                        local_state: None,
+                        pseudo_line: None,
+                        index_direction: Direction::Forward,
+                    };
+                    self.execution_context_stack.push(new_ctx);
+                    if self.check_breakpoint(Direction::Forward) {
+                        self.is_paused = true;
+                        return Ok("PAUSED".to_string());
+                    }
+                    return Ok("RUNNING".to_string());
+                }
+            } else if let Some(local_state) = &context.local_state {
+                // Local block end. Verify delocal. Pop scope.
+                if let Stmt::Local {
+                    ref decls,
+                    ref exit_exprs,
+                    ..
+                } = local_state.stmt
+                {
+                    for (i, decl) in decls.iter().enumerate() {
+                        if let Some(Some(expr)) = exit_exprs.get(i) {
+                            let name = match decl {
+                                VarDecl::Int { name }
+                                | VarDecl::Stack { name }
+                                | VarDecl::Array { name, .. } => name,
+                            };
+                            let val = self
+                                .evaluator
+                                .get_var(name)
+                                .ok_or(format!("Local var {} missing at delocal", name))?
+                                .as_int()?;
+                            let expected = self.evaluator.eval_expr(expr.as_ref())?.as_int()?;
+                            if val != expected {
+                                return Err(format!(
+                                    "Delocal verify failed for {}. Expected {}, Actual {}",
+                                    name, expected, val
+                                ));
                             }
                         }
                     }
-
-                    self.evaluator.state.scope_stack.pop();
-                    self.execution_context_stack.pop();
-                    continue;
-                } else if let Some(proc) = &context.procedure {
-                    // Procedure end. Finish call.
-                    if let Some(args) = &context.args {
-                        self.evaluator.finish_call(proc, args)?;
-                    }
-                    self.execution_context_stack.pop();
-                    continue;
-                } else {
-                    // Main or simple block end?
-                    self.execution_context_stack.pop();
-                    if self.execution_context_stack.is_empty() {
-                        self.is_stopped = true;
-                        return Ok("STOPPED".to_string());
-                    }
-                    continue;
                 }
-            }
 
-            // 2. Execute Next Statement
-            if context.current_index < context.stmts.len() {
-                let stmt = context.stmts[context.current_index].clone();
-                match stmt {
-                    Stmt::Call { name, args, .. } => {
-                        // Handle Call
+                self.evaluator.state.scope_stack.pop();
+                self.execution_context_stack.pop();
+                return Ok("RUNNING".to_string());
+            } else if let Some(proc) = &context.procedure {
+                // Procedure end. Finish call.
+                if let Some(args) = &context.args {
+                    self.evaluator.finish_call(proc, args)?;
+                }
+                self.execution_context_stack.pop();
+                return Ok("RUNNING".to_string());
+            } else {
+                // Main or simple block end?
+                self.execution_context_stack.pop();
+                if self.execution_context_stack.is_empty() {
+                    self.is_stopped = true;
+                    return Ok("STOPPED".to_string());
+                }
+                return Ok("RUNNING".to_string());
+            }
+        }
+
+        // 2. Execute Next Statement
+        if context.current_index < context.stmts.len() {
+            let stmt = context.stmts[context.current_index].clone();
+            match stmt {
+                Stmt::Call { name, args, .. } => {
+                    // Check if we should StepIn (StepIn mode OR breakpoint inside)
+                    let should_step_in = if mode == StepMode::StepIn {
+                        true
+                    } else {
+                        if let Some(proc) = self
+                            .evaluator
+                            .program
+                            .procedures
+                            .iter()
+                            .find(|p| p.name == *name)
+                        {
+                            self.has_breakpoint_in_procedure(proc)
+                        } else {
+                            true
+                        }
+                    };
+
+                    if should_step_in {
+                        // Handle Call (StepIn behavior)
                         let proc = self.evaluator.prepare_call(&name, &args)?; // Evaluates args, pushes scope
                                                                                // Push New Context
                         let new_ctx = ExecutionContext {
@@ -514,7 +797,7 @@ impl DebugEvaluator {
                             index_direction: Direction::Forward,
                         };
 
-                        // Incr current index of Parent (Step done for parent?)
+                        // Incr current index of Parent
                         {
                             let stack_len = self.execution_context_stack.len();
                             self.execution_context_stack[stack_len - 1].current_index += 1;
@@ -522,134 +805,20 @@ impl DebugEvaluator {
 
                         self.execution_context_stack.push(new_ctx);
 
-                        // Check breakpoint at start of proc?
-                        if self.check_breakpoint(Direction::Forward) {
-                            self.is_paused = true;
-                            return Ok("PAUSED".to_string());
-                        }
-                        // If StepOver, we might continue running (recursively step new ctx until done).
-                        // But that's hard in loop.
-                        // For now assume StepIn behavior or simple instruction step.
-                        return Ok("RUNNING".to_string());
-                    }
-                    Stmt::If {
-                        ref entry_test,
-                        ref then_block,
-                        ref else_block,
-                        ..
-                    } => {
-                        let cond = self.evaluator.eval_expr(&entry_test)?;
-                        let block = if cond != num_bigint::BigInt::from(0) {
-                            then_block
-                        } else {
-                            else_block
-                        };
-                        let taken = cond != num_bigint::BigInt::from(0);
-
-                        let new_ctx = ExecutionContext {
-                            procedure: None,
-                            stmts: block.clone(),
-                            current_index: 0,
-                            args: None,
-                            context_type: ContextType::Block,
-                            if_state: Some(IfState {
-                                stmt: stmt.clone(),
-                                then_branch_taken: taken,
-                            }),
-                            from_state: None,
-                            local_state: None,
-                            pseudo_line: None,
-                            index_direction: Direction::Forward,
-                        };
-                        {
-                            let stack_len = self.execution_context_stack.len();
-                            self.execution_context_stack[stack_len - 1].current_index += 1;
-                        }
-                        self.execution_context_stack.push(new_ctx);
+                        // Check breakpoint at start of proc
                         if self.check_breakpoint(Direction::Forward) {
                             self.is_paused = true;
                             return Ok("PAUSED".to_string());
                         }
                         return Ok("RUNNING".to_string());
-                    }
-                    Stmt::Local {
-                        ref decls,
-                        ref init_exprs,
-                        ref body,
-                        ..
-                    } => {
-                        // 2. Push Scope
-                        self.evaluator.state.scope_stack.push(HashMap::new());
-
-                        // 3. Define vars
-                        for (i, decl) in decls.iter().enumerate() {
-                            // Calculate Initial Int Value (matches evaluator.rs)
-                            let init_val_int = if let Some(Some(expr)) = init_exprs.get(i) {
-                                self.evaluator.eval_expr(expr)?.as_int()?
-                            } else {
-                                num_bigint::BigInt::zero()
-                            };
-
-                            let (name, val) = match decl {
-                                VarDecl::Int { name } => (name.clone(), Value::Int(init_val_int)),
-                                VarDecl::Stack { name } => (
-                                    name.clone(),
-                                    Value::Stack(std::rc::Rc::new(std::cell::RefCell::new(
-                                        Vec::new(),
-                                    ))),
-                                ),
-                                VarDecl::Array {
-                                    name,
-                                    size,
-                                    initial,
-                                } => {
-                                    let size_val =
-                                        self.evaluator.eval_expr(size.as_ref())?.as_int()?;
-                                    let size_usize =
-                                        size_val.to_usize().ok_or("配列サイズが大きすぎます")?;
-                                    let arr = initial.clone().unwrap_or_else(|| {
-                                        vec![num_bigint::BigInt::from(0); size_usize]
-                                    });
-                                    (
-                                        name.clone(),
-                                        Value::Array(std::rc::Rc::new(std::cell::RefCell::new(
-                                            arr,
-                                        ))),
-                                    )
-                                }
-                            };
-                            self.evaluator.define_var(name, val);
-                        }
-
-                        // Push Context
-                        let new_ctx = ExecutionContext {
-                            procedure: None,
-                            stmts: body.clone(),
-                            current_index: 0,
-                            args: None,
-                            context_type: ContextType::Block,
-                            if_state: None,
-                            from_state: None,
-                            local_state: Some(LocalState { stmt: stmt.clone() }),
-                            pseudo_line: None,
-                            index_direction: Direction::Forward,
+                    } else {
+                        // StepOver behavior (Atomic Execution)
+                        let call_stmt = Stmt::Call {
+                            name: name.clone(),
+                            args: args.clone(),
+                            line: None,
                         };
-
-                        {
-                            let stack_len = self.execution_context_stack.len();
-                            self.execution_context_stack[stack_len - 1].current_index += 1;
-                        }
-
-                        self.execution_context_stack.push(new_ctx);
-                        if self.check_breakpoint(Direction::Forward) {
-                            self.is_paused = true;
-                            return Ok("PAUSED".to_string());
-                        }
-                        return Ok("RUNNING".to_string());
-                    }
-                    _ => {
-                        // Atomic statement
-                        self.evaluator.eval_stmt(&stmt, Direction::Forward)?;
+                        self.evaluator.eval_stmt(&call_stmt, Direction::Forward)?;
 
                         // Update index
                         {
@@ -664,11 +833,139 @@ impl DebugEvaluator {
                         return Ok("RUNNING".to_string());
                     }
                 }
+                Stmt::If {
+                    ref entry_test,
+                    ref then_block,
+                    ref else_block,
+                    ..
+                } => {
+                    let cond = self.evaluator.eval_expr(&entry_test)?;
+                    let block = if cond != num_bigint::BigInt::from(0) {
+                        then_block
+                    } else {
+                        else_block
+                    };
+                    let taken = cond != num_bigint::BigInt::from(0);
+
+                    let new_ctx = ExecutionContext {
+                        procedure: None,
+                        stmts: block.clone(),
+                        current_index: 0,
+                        args: None,
+                        context_type: ContextType::Block,
+                        if_state: Some(IfState {
+                            stmt: stmt.clone(),
+                            then_branch_taken: taken,
+                        }),
+                        from_state: None,
+                        local_state: None,
+                        pseudo_line: None,
+                        index_direction: Direction::Forward,
+                    };
+                    {
+                        let stack_len = self.execution_context_stack.len();
+                        self.execution_context_stack[stack_len - 1].current_index += 1;
+                    }
+                    self.execution_context_stack.push(new_ctx);
+                    if self.check_breakpoint(Direction::Forward) {
+                        self.is_paused = true;
+                        return Ok("PAUSED".to_string());
+                    }
+                    return Ok("RUNNING".to_string());
+                }
+                Stmt::Local {
+                    ref decls,
+                    ref init_exprs,
+                    ref body,
+                    ..
+                } => {
+                    // 2. Push Scope
+                    self.evaluator.state.scope_stack.push(HashMap::new());
+
+                    // 3. Define vars
+                    for (i, decl) in decls.iter().enumerate() {
+                        // Calculate Initial Int Value (matches evaluator.rs)
+                        let init_val_int = if let Some(Some(expr)) = init_exprs.get(i) {
+                            self.evaluator.eval_expr(expr)?.as_int()?
+                        } else {
+                            num_bigint::BigInt::zero()
+                        };
+
+                        let (name, val) = match decl {
+                            VarDecl::Int { name } => (name.clone(), Value::Int(init_val_int)),
+                            VarDecl::Stack { name } => (
+                                name.clone(),
+                                Value::Stack(std::rc::Rc::new(std::cell::RefCell::new(Vec::new()))),
+                            ),
+                            VarDecl::Array {
+                                name,
+                                size,
+                                initial,
+                            } => {
+                                let size_val = self.evaluator.eval_expr(size.as_ref())?.as_int()?;
+                                let size_usize =
+                                    size_val.to_usize().ok_or("配列サイズが大きすぎます")?;
+                                let arr = initial.clone().unwrap_or_else(|| {
+                                    vec![num_bigint::BigInt::from(0); size_usize]
+                                });
+                                (
+                                    name.clone(),
+                                    Value::Array(std::rc::Rc::new(std::cell::RefCell::new(arr))),
+                                )
+                            }
+                        };
+                        self.evaluator.define_var(name, val);
+                    }
+
+                    // Push Context
+                    let new_ctx = ExecutionContext {
+                        procedure: None,
+                        stmts: body.clone(),
+                        current_index: 0,
+                        args: None,
+                        context_type: ContextType::Block,
+                        if_state: None,
+                        from_state: None,
+                        local_state: Some(LocalState { stmt: stmt.clone() }),
+                        pseudo_line: None,
+                        index_direction: Direction::Forward,
+                    };
+
+                    {
+                        let stack_len = self.execution_context_stack.len();
+                        self.execution_context_stack[stack_len - 1].current_index += 1;
+                    }
+
+                    self.execution_context_stack.push(new_ctx);
+                    if self.check_breakpoint(Direction::Forward) {
+                        self.is_paused = true;
+                        return Ok("PAUSED".to_string());
+                    }
+                    return Ok("RUNNING".to_string());
+                }
+                _ => {
+                    // Atomic statement
+                    self.evaluator.eval_stmt(&stmt, Direction::Forward)?;
+
+                    // Update index
+                    {
+                        let stack_len = self.execution_context_stack.len();
+                        self.execution_context_stack[stack_len - 1].current_index += 1;
+                    }
+
+                    if self.check_breakpoint(Direction::Forward) {
+                        self.is_paused = true;
+                        return Ok("PAUSED".to_string());
+                    }
+                    return Ok("RUNNING".to_string());
+                }
             }
         }
+
+        Ok("RUNNING".to_string())
     }
 
-    fn step_backward(&mut self, _mode: StepMode) -> Result<String, String> {
+    fn step_instruction_backward(&mut self) -> Result<String, String> {
         if self.execution_context_stack.is_empty() {
             return Ok("STOPPED".to_string());
         }
@@ -695,11 +992,6 @@ impl DebugEvaluator {
                     parent.current_index -= 1;
                 }
             }
-            // We successfully "un-entered" the block. Now we are before the block stmt.
-            // We should stop here? Or return RUNNING?
-            // "RUNNING" usually means "continue until paused".
-            // But if we just exited a block, we are at the instruction that caused entry.
-            // Step loop continues?
             return Ok("RUNNING".to_string());
         }
 
@@ -708,8 +1000,6 @@ impl DebugEvaluator {
         let stmt = context.stmts[context.current_index].clone();
 
         // For now, treat all statements as atomic in backward direction (StepOver behavior).
-        // This relies on Evaluator's reversible execution for blocks (If, Call, etc).
-        // Future improvements: Support StepIn for blocks (Enter block at end).
         self.evaluator.eval_stmt(&stmt, Direction::Backward)?;
 
         if self.check_breakpoint(Direction::Backward) {
@@ -718,6 +1008,18 @@ impl DebugEvaluator {
         }
 
         Ok("RUNNING".to_string())
+    }
+
+    fn get_current_line_val(&self) -> u32 {
+        if let Some(ctx) = self.execution_context_stack.last() {
+            if let Some(pseudo) = ctx.pseudo_line {
+                return pseudo;
+            }
+            if ctx.current_index < ctx.stmts.len() {
+                return get_stmt_line(&ctx.stmts[ctx.current_index]).unwrap_or(0);
+            }
+        }
+        0
     }
 
     fn check_breakpoint(&self, direction: Direction) -> bool {
@@ -734,15 +1036,81 @@ impl DebugEvaluator {
 
             if ctx.current_index < ctx.stmts.len() {
                 let stmt = &ctx.stmts[ctx.current_index];
-                // Stmt struct needs line field access.
-                // Stmt enum: each variant has optional line.
-                // Need helper to get line from Stmt.
                 if let Some(line) = get_stmt_line(stmt) {
                     return self.breakpoint_manager.should_break(line, direction);
                 }
             }
         }
         false
+    }
+
+    fn has_breakpoint_in_procedure(&self, proc: &Procedure) -> bool {
+        let mut visited = Vec::new();
+        self.has_breakpoint_in_procedure_recursive(proc, &mut visited)
+    }
+
+    fn has_breakpoint_in_procedure_recursive(
+        &self,
+        proc: &Procedure,
+        visited: &mut Vec<String>,
+    ) -> bool {
+        if visited.contains(&proc.name) {
+            return false;
+        }
+        visited.push(proc.name.clone());
+
+        self.has_breakpoint_in_stmts(&proc.body, visited)
+    }
+
+    fn has_breakpoint_in_stmts(&self, stmts: &[Stmt], visited: &mut Vec<String>) -> bool {
+        for stmt in stmts {
+            if self.has_breakpoint_in_stmt(stmt, visited) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn has_breakpoint_in_stmt(&self, stmt: &Stmt, visited: &mut Vec<String>) -> bool {
+        if let Some(line) = get_stmt_line(stmt) {
+            if self.breakpoint_manager.has_breakpoint(line) {
+                return true;
+            }
+        }
+
+        match stmt {
+            Stmt::Call { name, .. } => {
+                if let Some(proc) = self
+                    .evaluator
+                    .program
+                    .procedures
+                    .iter()
+                    .find(|p| p.name == *name)
+                {
+                    self.has_breakpoint_in_procedure_recursive(proc, visited)
+                } else {
+                    false
+                }
+            }
+            Stmt::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                self.has_breakpoint_in_stmts(then_block, visited)
+                    || self.has_breakpoint_in_stmts(else_block, visited)
+            }
+            Stmt::From {
+                do_block,
+                loop_block,
+                ..
+            } => {
+                self.has_breakpoint_in_stmts(do_block, visited)
+                    || self.has_breakpoint_in_stmts(loop_block, visited)
+            }
+            Stmt::Local { body, .. } => self.has_breakpoint_in_stmts(body, visited),
+            _ => false,
+        }
     }
 }
 

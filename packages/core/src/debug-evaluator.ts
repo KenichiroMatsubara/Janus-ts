@@ -29,9 +29,9 @@ export interface AssertionFailureInfo {
 }
 
 export enum StepMode {
-    StepIn = 'stepIn',
-    StepOver = 'stepOver',
-    StepOut = 'stepOut'
+    StepIn = 0,
+    StepOver = 1,
+    StepOut = 2
 }
 
 /**

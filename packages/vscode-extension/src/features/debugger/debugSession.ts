@@ -2,6 +2,7 @@
 import * as path from 'path';
 import { parseJanus, Program } from '@janus-ts/core';
 import { DebugEvaluator, Logger, StepMode, DirectionEnum } from '@janus-ts/core';
+import { WasmDebugAdapter } from './WasmDebugAdapter';
 
 export interface ExecutionState {
     line: number;
@@ -26,34 +27,26 @@ export interface StepResult {
 export class JanusDebugSession {
     private _programPath: string;
     private _program: Program | null = null;
-    private _evaluator: DebugEvaluator | null = null;
+    private _evaluator: DebugEvaluator | WasmDebugAdapter | null = null;
     private _isRunning = false;
     private _logger: Logger;
+    private _backend: 'typescript' | 'wasm';
 
-    constructor(programPath: string) {
+    constructor(programPath: string, backend: 'typescript' | 'wasm' = 'typescript') {
         this._programPath = programPath;
+        this._backend = backend;
         const projectRoot = this.findProjectRoot(path.dirname(programPath));
         const logDir = path.join(projectRoot, 'logs');
-
-
         this._logger = new Logger(logDir);
     }
 
     private findProjectRoot(currentDir: string): string {
         if (currentDir === path.parse(currentDir).root) {
-            // ルートまで到達したら、元のロジック（package.jsonなど）で再検索するか、あるいはdirnameを返す
-            // ここでは安全のため元の場所を返すが、再帰的にpackage.jsonを探すロジックに変えるのも手
             return path.dirname(this._programPath);
         }
-
-        // Gitリポジトリルートを最優先（モノレポのルートを検出するため）
         if (require('fs').existsSync(path.join(currentDir, '.git'))) {
             return currentDir;
         }
-
-        // package.json はサブパッケージでヒットしてしまうため、ここでは判定に使わない
-        // これにより、packages/core ではなくルートの .git のある場所まで遡る
-
         return this.findProjectRoot(path.dirname(currentDir));
     }
 
@@ -65,6 +58,7 @@ export class JanusDebugSession {
         this._logger.log('='.repeat(80));
         this._logger.log('🔧 デバッグセッション開始');
         this._logger.log('📁 実行ファイル:', this._programPath);
+        this._logger.log('⚙️ バックエンド:', this._backend);
         this._logger.log('='.repeat(80));
 
         try {
@@ -75,8 +69,18 @@ export class JanusDebugSession {
             this._logger.log('---');
 
             this._program = parseJanus(source);
-            this._evaluator = new DebugEvaluator(this._program, this._logger);
-            this._evaluator.initialize();
+
+            if (this._backend === 'wasm') {
+                this._logger.log('🚀 Wasmバッ​​クエンドを初期化中...');
+                const adapter = new WasmDebugAdapter(this._program, this._logger, source);
+                adapter.initialize();
+                this._evaluator = adapter;
+            } else {
+                this._logger.log('🚀 TypeScriptバックエンドを初期化中...');
+                this._evaluator = new DebugEvaluator(this._program, this._logger);
+                this._evaluator.initialize();
+            }
+
             this._isRunning = true;
 
             this._logger.log('✅ デバッグセッション準備完了');

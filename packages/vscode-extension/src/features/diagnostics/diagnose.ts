@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { parseJanus } from '@janus-ts/core';
+import { parseSource, getBackend } from '../../utils/backendFactory';
 
 /**
  * Janus言語の診断機能（構文エラー検出）
@@ -53,7 +53,8 @@ export class JanusDiagnostics {
         // 設定変更時の更新
         context.subscriptions.push(
             vscode.workspace.onDidChangeConfiguration(e => {
-                if (e.affectsConfiguration('janus.diagnostics.enabled')) {
+                if (e.affectsConfiguration('janus.diagnostics.enabled') ||
+                    e.affectsConfiguration('janus.debugger.backend')) {
                     this.updateEnabledState();
                     if (this.enabled && vscode.window.activeTextEditor) {
                         this.diagnoseDocument(vscode.window.activeTextEditor.document);
@@ -92,10 +93,10 @@ export class JanusDiagnostics {
         const diagnostics: vscode.Diagnostic[] = [];
 
         try {
-            // パースを試みる
+            // バックエンド設定に応じたパーサーでパース
             const text = document.getText();
-            parseJanus(text);
-            
+            parseSource(text);
+
             // パース成功 - 診断をクリア
             this.diagnosticCollection.set(document.uri, []);
         } catch (error: any) {
@@ -104,7 +105,7 @@ export class JanusDiagnostics {
             if (diagnostic) {
                 diagnostics.push(diagnostic);
             }
-            
+
             this.diagnosticCollection.set(document.uri, diagnostics);
         }
     }
@@ -136,11 +137,11 @@ export class JanusDiagnostics {
 
         // 範囲を決定
         let range: vscode.Range;
-        
+
         if (line < document.lineCount) {
             const lineText = document.lineAt(line).text;
             const lineLength = lineText.length;
-            
+
             // カラム位置が有効ならそこから、なければ行全体
             if (column < lineLength) {
                 // 単語の終わりまでを範囲とする

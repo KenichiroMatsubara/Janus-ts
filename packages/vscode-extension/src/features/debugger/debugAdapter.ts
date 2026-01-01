@@ -95,7 +95,14 @@ export class JanusDebugAdapter extends LoggingDebugSession {
             const programPath = args.program;
             const stopOnEntry = args.stopOnEntry !== false;
 
-            this._debugSession = new JanusDebugSession(programPath);
+            // ユーザー設定からバックエンド情報を取得
+            const config = vscode.workspace.getConfiguration('janus');
+            const backend = config.get<string>('debugger.backend', 'typescript');
+
+            this._debugSession = new JanusDebugSession(
+                programPath,
+                backend as 'typescript' | 'wasm'
+            );
             await this._debugSession.start();
 
             this.sendResponse(response);

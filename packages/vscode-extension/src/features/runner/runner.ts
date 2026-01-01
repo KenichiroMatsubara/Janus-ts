@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { parseJanus, Evaluator } from '@janus-ts/core';
+import { runSource } from '../../utils/backendFactory';
 
 /**
  * Janus言語のランナー機能
@@ -113,36 +113,29 @@ export class JanusRunner {
             }
         }
 
-        const filePath = editor.document.uri.fsPath;
-        const fileName = path.basename(filePath);
         const text = editor.document.getText();
 
         this.outputChannel.clear();
         this.outputChannel.show(true);
 
         try {
-            // パース
-            const program = parseJanus(text);
-
-            // 実行
-            const evaluator = new Evaluator(program);
             const startTime = Date.now();
-            
-            evaluator.runProgram();
-            
+
+            // バックエンド設定に応じて実行
+            const result = runSource(text);
+
             const endTime = Date.now();
             const duration = endTime - startTime;
 
-            // 結果を出力（シンプルに）
-            const result = evaluator.printStore();
+            // 結果を出力
             this.outputChannel.appendLine(result);
             this.outputChannel.appendLine(`\n(${duration}ms)`);
-            
+
             vscode.window.showInformationMessage(`Executed in ${duration}ms`);
         } catch (error: any) {
             const message = error.message || String(error);
             this.outputChannel.appendLine(`Error: ${message}`);
-            
+
             vscode.window.showErrorMessage(`Execution failed: ${message}`);
         }
     }
@@ -186,7 +179,7 @@ export class JanusRunCodeLensProvider implements vscode.CodeLensProvider {
 
         // ファイルの先頭に "Run" ボタンを追加
         const topOfDocument = new vscode.Range(0, 0, 0, 0);
-        
+
         codeLenses.push(
             new vscode.CodeLens(topOfDocument, {
                 title: '▶ Run',

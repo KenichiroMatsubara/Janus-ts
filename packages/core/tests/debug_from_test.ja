@@ -3,7 +3,7 @@ procedure main()
     int x, y
     x += 1
     
-    from y = 0
+    from y = 0 || y = 2
     do
         y += 1
     loop
