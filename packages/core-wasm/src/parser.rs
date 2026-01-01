@@ -465,6 +465,7 @@ impl Parser {
             else_block,
             exit_test,
             line,
+            fi_line: None,
         })
     }
 
@@ -497,6 +498,7 @@ impl Parser {
             loop_block,
             exit_test,
             line,
+            until_line: None,
         })
     }
 
@@ -528,6 +530,7 @@ impl Parser {
             exit_decls: vec![exit_decl],
             exit_exprs: vec![exit_expr],
             line,
+            delocal_line: None,
         })
     }
 

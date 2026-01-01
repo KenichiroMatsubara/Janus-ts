@@ -198,6 +198,8 @@ pub enum Stmt {
         exit_test: Box<Expr>,
         #[serde(skip_serializing_if = "Option::is_none")]
         line: Option<u32>,
+        #[serde(rename = "fiLine", skip_serializing_if = "Option::is_none")]
+        fi_line: Option<u32>,
     },
     #[serde(rename = "from")]
     From {
@@ -211,6 +213,8 @@ pub enum Stmt {
         exit_test: Box<Expr>,
         #[serde(skip_serializing_if = "Option::is_none")]
         line: Option<u32>,
+        #[serde(rename = "untilLine", skip_serializing_if = "Option::is_none")]
+        until_line: Option<u32>,
     },
     #[serde(rename = "iterate")]
     Iterate {
@@ -263,6 +267,8 @@ pub enum Stmt {
         exit_exprs: Vec<Option<Box<Expr>>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         line: Option<u32>,
+        #[serde(rename = "delocalLine", skip_serializing_if = "Option::is_none")]
+        delocal_line: Option<u32>,
     },
     #[serde(rename = "show")]
     Show {
@@ -270,6 +276,45 @@ pub enum Stmt {
         #[serde(skip_serializing_if = "Option::is_none")]
         line: Option<u32>,
     },
+}
+
+impl Stmt {
+    pub fn entry_test(&self) -> Option<&Expr> {
+        match self {
+            Stmt::If { entry_test, .. } => Some(entry_test),
+            Stmt::From { entry_test, .. } => Some(entry_test),
+            _ => None,
+        }
+    }
+
+    pub fn exit_test(&self) -> Option<&Expr> {
+        match self {
+            Stmt::If { exit_test, .. } => Some(exit_test),
+            Stmt::From { exit_test, .. } => Some(exit_test),
+            _ => None,
+        }
+    }
+
+    pub fn fi_line(&self) -> Option<u32> {
+        match self {
+            Stmt::If { fi_line, .. } => *fi_line,
+            _ => None,
+        }
+    }
+
+    pub fn until_line(&self) -> Option<u32> {
+        match self {
+            Stmt::From { until_line, .. } => *until_line,
+            _ => None,
+        }
+    }
+
+    pub fn delocal_line(&self) -> Option<u32> {
+        match self {
+            Stmt::Local { delocal_line, .. } => *delocal_line,
+            _ => None,
+        }
+    }
 }
 
 /// プロシージャのパラメータ定義
