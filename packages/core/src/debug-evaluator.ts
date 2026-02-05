@@ -56,6 +56,12 @@ interface ExecutionContext {
     // インデックス進行方向: 'forward' = i++, 'backward' = i--
     indexDirection?: 'forward' | 'backward';
 
+    // 関数に入った時点の実行方向（方向変更時のクリーンアップ制御用）
+    entryDirection?: 'forward' | 'backward';
+
+    // 入場時の引数値（方向変更時の復元用）
+    savedArgValues?: Map<string, bigint | bigint[]>;
+
     // 制御構造の終端行を追跡（loop、until、fi、delocalなど）
     pseudoLine?: number;          // 現在の疑似行番号
 }
@@ -142,9 +148,31 @@ class BreakpointManager {
     }
 
     hasBreakpointInProcedure(proc: Procedure): boolean {
-        for (const stmt of proc.body) {
+        return this.hasBreakpointInStatements(proc.body);
+    }
+
+    private hasBreakpointInStatements(stmts: Stmt[]): boolean {
+        for (const stmt of stmts) {
             if (stmt.line && this.breakpoints.has(stmt.line)) {
                 return true;
+            }
+            if (stmt.kind === 'if') {
+                const ifStmt = stmt as any;
+                if (this.hasBreakpointInStatements(ifStmt.thenBlock) ||
+                    this.hasBreakpointInStatements(ifStmt.elseBlock)) {
+                    return true;
+                }
+            } else if (stmt.kind === 'from') {
+                const fromStmt = stmt as any;
+                if (this.hasBreakpointInStatements(fromStmt.doBlock) ||
+                    this.hasBreakpointInStatements(fromStmt.loopBlock)) {
+                    return true;
+                }
+            } else if (stmt.kind === 'local') {
+                const localStmt = stmt as any;
+                if (this.hasBreakpointInStatements(localStmt.body)) {
+                    return true;
+                }
             }
         }
         return false;
@@ -300,6 +328,22 @@ export class DebugEvaluator extends Evaluator {
 
         // 文実行ループ：ブロック終了するまで、または停止条件まで実行
         while (true) {
+            // ブロック先頭（pseudoLine）から最初の文への遷移
+            // pseudoLineが設定されており、かつブロック内に文がある場合
+            // 最初の文を実行する前に一度停止することで、ブロックの最初の行でデバッガーが止まるようにする
+            if ((!context.indexDirection || context.indexDirection === 'forward') &&
+                context.pseudoLine !== undefined &&
+                context.currentIndex < context.stmts.length) {
+
+                context.pseudoLine = undefined;
+
+                if (this.checkBreakpoint(DirectionEnum.Forward)) {
+                    this.isPaused = true;
+                }
+
+                return this.getExecutionStateWithLog();
+            }
+
             // コンテキスト終了チェック
             while (context.indexDirection !== 'backward' && context.currentIndex >= context.stmts.length) {
                 // if文のブロック終了: exit testを評価
@@ -497,7 +541,7 @@ export class DebugEvaluator extends Evaluator {
                 this.executionContextStack.pop();
 
                 if (context.procedure) {
-                    this.cleanupProcedureCall(context);
+                    this.cleanupProcedureCall(context, 'forward');
                 } else if (context.localStatement) {
                     this.cleanupLocalStatement(context);
                 }
@@ -505,6 +549,15 @@ export class DebugEvaluator extends Evaluator {
                 if (this.executionContextStack.length === 0) {
                     this.isStopped = true;
                     return this.getExecutionStateWithLog();
+                }
+
+                // 入場時の方向に応じて親コンテキストのインデックスを更新
+                // _stepForward で関数を出る場合:
+                // - Forward で入った場合: 入場時に親で currentIndex++ 済み。Forwardで出るときは何もしない。
+                // - Backward で入った場合: 入場時に親は currentIndex 変更なし。Forwardで出るときは currentIndex++ 必要。
+                if (context.procedure && context.entryDirection === 'backward') {
+                    const parentContext = this.executionContextStack[this.executionContextStack.length - 1];
+                    parentContext.currentIndex++;
                 }
 
                 // ブレークポイントチェック
@@ -531,7 +584,7 @@ export class DebugEvaluator extends Evaluator {
                         const proc = program.procedures.find(p => p.name === callStmt.name);
 
                         if (proc && (stepMode === StepMode.StepIn || this.breakpointManager.hasBreakpointInProcedure(proc))) {
-                            this.setupProcedureCall(proc, callStmt.args);
+                            const savedArgValues = this.setupProcedureCall(proc, callStmt.args);
 
                             // 親のインデックスは完了ロジックで自動的に更新されるため、ここでは変更しない
                             context.pseudoLine = undefined;
@@ -543,7 +596,9 @@ export class DebugEvaluator extends Evaluator {
                                 stmts: proc.body,
                                 currentIndex: proc.body.length - 1,
                                 args: callStmt.args,
-                                indexDirection: 'backward'
+                                indexDirection: 'backward',
+                                entryDirection: 'forward',
+                                savedArgValues: savedArgValues
                             };
                             this.executionContextStack.push(newContext);
 
@@ -561,7 +616,7 @@ export class DebugEvaluator extends Evaluator {
                         const proc = program.procedures.find(p => p.name === uncallStmt.name);
 
                         if (proc && (stepMode === StepMode.StepIn || this.breakpointManager.hasBreakpointInProcedure(proc))) {
-                            this.setupProcedureCall(proc, uncallStmt.args);
+                            const savedArgValues = this.setupProcedureCall(proc, uncallStmt.args);
 
                             // 親のインデックスは完了ロジックで自動的に更新されるため、ここでは変更しない
                             context.pseudoLine = undefined;
@@ -573,7 +628,9 @@ export class DebugEvaluator extends Evaluator {
                                 stmts: proc.body,
                                 currentIndex: 0,
                                 args: uncallStmt.args,
-                                indexDirection: 'forward' // Forward execution
+                                indexDirection: 'forward', // Forward execution
+                                entryDirection: 'forward',
+                                savedArgValues: savedArgValues
                             };
                             this.executionContextStack.push(newContext);
 
@@ -615,7 +672,7 @@ export class DebugEvaluator extends Evaluator {
                     this.executionContextStack.pop();
 
                     if (context.procedure) {
-                        this.cleanupProcedureCall(context);
+                        this.cleanupProcedureCall(context, 'forward');
                     }
 
                     // 親コンテキストのインデックスを進める
@@ -651,7 +708,7 @@ export class DebugEvaluator extends Evaluator {
                     const shouldStepIn = stepMode === StepMode.StepIn || hasBreakpoint;
 
                     if (shouldStepIn) {
-                        this.setupProcedureCall(proc, callStmt.args);
+                        const savedArgValues = this.setupProcedureCall(proc, callStmt.args);
 
                         context.currentIndex++;
                         context.pseudoLine = undefined;
@@ -665,7 +722,9 @@ export class DebugEvaluator extends Evaluator {
                                 stmts: proc.body,
                                 currentIndex: proc.body.length - 1,
                                 args: callStmt.args,
-                                indexDirection: 'backward'
+                                indexDirection: 'backward',
+                                entryDirection: 'forward',
+                                savedArgValues: savedArgValues
                             };
                             this.executionContextStack.push(newContext);
                         } else {
@@ -673,7 +732,9 @@ export class DebugEvaluator extends Evaluator {
                                 procedure: proc,
                                 stmts: proc.body,
                                 currentIndex: 0,
-                                args: callStmt.args
+                                args: callStmt.args,
+                                entryDirection: 'forward',
+                                savedArgValues: savedArgValues
                             };
                             this.executionContextStack.push(newContext);
                         }
@@ -712,7 +773,7 @@ export class DebugEvaluator extends Evaluator {
                     const shouldStepIn = stepMode === StepMode.StepIn || hasBreakpoint;
 
                     if (shouldStepIn) {
-                        this.setupProcedureCall(proc, uncallStmt.args);
+                        const savedArgValues = this.setupProcedureCall(proc, uncallStmt.args);
 
                         // context.currentIndex++; // 逆方向実行コンテキストの終了時に自動的にインクリメントされるため削除
 
@@ -721,7 +782,9 @@ export class DebugEvaluator extends Evaluator {
                                 procedure: proc,
                                 stmts: proc.body,
                                 currentIndex: 0,
-                                args: uncallStmt.args
+                                args: uncallStmt.args,
+                                entryDirection: 'forward',
+                                savedArgValues: savedArgValues
                             };
                             this.executionContextStack.push(newContext);
                         } else {
@@ -730,7 +793,9 @@ export class DebugEvaluator extends Evaluator {
                                 stmts: proc.body,
                                 currentIndex: proc.body.length - 1,
                                 args: uncallStmt.args,
-                                indexDirection: 'backward'
+                                indexDirection: 'backward',
+                                entryDirection: 'forward',
+                                savedArgValues: savedArgValues
                             };
                             this.executionContextStack.push(newContext);
                         }
@@ -1009,21 +1074,22 @@ export class DebugEvaluator extends Evaluator {
             this.executionContextStack.pop();
 
             if (context.procedure) {
-                this.cleanupProcedureCall(context);
+                this.cleanupProcedureCall(context, 'backward');
             } else if (context.localStatement) {
                 this.cleanupLocalStatement(context);
             }
 
-            if (this.executionContextStack.length > 0) {
+            if (this.executionContextStack.length > 0 && context.procedure) {
                 const parentContext = this.executionContextStack[this.executionContextStack.length - 1];
-                // 親の進行方向に応じてインデックスを更新
-                if (parentContext.indexDirection === 'forward') {
-                    // Forward実行中の親: Execute(i) -> Push Child -> Return.
-                    // 子完了後、次の文に進める必要がある
-                    parentContext.currentIndex++;
+                // _stepBackward で関数を出る場合:
+                // - Forward で入った場合: 入場時に親で currentIndex++ 済み。
+                //   Backwardで出るときは currentIndex-- して入場時の ++ を打ち消す。
+                //   これにより次の逆方向ステップでcall文より前の文が実行される。
+                // - Backward で入った場合: 入場時に親は currentIndex 変更なし。
+                //   Backwardで出るときも何もしない。
+                if (context.entryDirection === 'forward') {
+                    parentContext.currentIndex--;
                 }
-                // Backward実行中の親: i-- -> Execute(i) -> Push Child -> Return.
-                // 既にi--が実行済みなので、子完了後の追加デクリメントは不要
             }
 
             if (this.executionContextStack.length === 0) {
@@ -1060,7 +1126,7 @@ export class DebugEvaluator extends Evaluator {
                 const hasBreakpoint = this.breakpointManager.hasBreakpointInProcedure(proc);
 
                 if (stepMode === StepMode.StepIn || hasBreakpoint) {
-                    this.setupProcedureCall(proc, callStmt.args);
+                    const savedArgValues = this.setupProcedureCall(proc, callStmt.args);
 
                     // 親コンテキストがForward実行中なら、ネストされたcallもForward
                     // 親コンテキストがBackward実行中なら、callのundoはBackward
@@ -1070,7 +1136,9 @@ export class DebugEvaluator extends Evaluator {
                         stmts: proc.body,
                         currentIndex: parentIsForward ? 0 : proc.body.length,
                         args: callStmt.args,
-                        indexDirection: parentIsForward ? 'forward' : 'backward'
+                        indexDirection: parentIsForward ? 'forward' : 'backward',
+                        entryDirection: 'backward',
+                        savedArgValues: savedArgValues
                     };
                     this.executionContextStack.push(newContext);
 
@@ -1094,7 +1162,7 @@ export class DebugEvaluator extends Evaluator {
                 const hasBreakpoint = this.breakpointManager.hasBreakpointInProcedure(proc);
 
                 if (stepMode === StepMode.StepIn || hasBreakpoint) {
-                    this.setupProcedureCall(proc, uncallStmt.args);
+                    const savedArgValues = this.setupProcedureCall(proc, uncallStmt.args);
 
                     // uncallはcallの反転なので、親のisForwardExecutionを反転
                     const parentIsForward = (context.indexDirection ?? 'backward') === 'forward';
@@ -1104,7 +1172,9 @@ export class DebugEvaluator extends Evaluator {
                         stmts: proc.body,
                         currentIndex: uncallIsForward ? 0 : proc.body.length,
                         args: uncallStmt.args,
-                        indexDirection: uncallIsForward ? 'forward' : 'backward'
+                        indexDirection: uncallIsForward ? 'forward' : 'backward',
+                        entryDirection: 'backward',
+                        savedArgValues: savedArgValues
                     };
                     this.executionContextStack.push(newContext);
 
@@ -1465,15 +1535,18 @@ export class DebugEvaluator extends Evaluator {
         return this.evalExpr(expr);
     }
 
-    private setupProcedureCall(proc: Procedure, args: any[]): void {
+    private setupProcedureCall(proc: Procedure, args: any[]): Map<string, bigint | bigint[]> {
         const state = this.getState();
 
-        const argValues = args.map((arg: any) => {
+        // 引数の値を評価して保存
+        const savedArgValues = new Map<string, bigint | bigint[]>();
+        const argValues = args.map((arg: any, idx: number) => {
             if (arg.kind === 'variable') {
                 const value = this.getVar(arg.name);
                 if (value === undefined) {
                     throw new Error(`未定義の変数: ${arg.name}`);
                 }
+                savedArgValues.set(arg.name, value);
                 return value;
             } else if (arg.kind === 'array-access') {
                 const arrayValue = this.getVar(arg.name);
@@ -1481,7 +1554,10 @@ export class DebugEvaluator extends Evaluator {
                     throw new Error(`${arg.name} は配列ではありません`);
                 }
                 const index = this.evalExprPublic(arg.index);
-                return arrayValue[Number(index)] || 0n;
+                const val = arrayValue[Number(index)] || 0n;
+                // 配列アクセスの場合、引数名+インデックスを保存
+                savedArgValues.set(`${arg.name}[${index}]`, val);
+                return val;
             } else {
                 return this.evalExprPublic(arg);
             }
@@ -1508,25 +1584,30 @@ export class DebugEvaluator extends Evaluator {
                 state.varTypes.set(localVar.name, 'stack');
             }
         });
+
+        return savedArgValues;
     }
 
-    private cleanupProcedureCall(context: ExecutionContext): void {
+    private cleanupProcedureCall(context: ExecutionContext, exitDirection: 'forward' | 'backward'): void {
         if (!context.procedure || !context.args) return;
-
-        // this.logger.log(`Cleaning up procedure call: ${context.procedure.name}`); // Debug Log
 
         const state = this.getState();
         const proc = context.procedure;
 
-        // スコープをポップする前に、現在の変数値を取得しておく
+        // 方向変更チェック: 入場時と退場時の方向が異なる場合
+        const directionChanged = context.entryDirection !== exitDirection;
+
+        // スコープをポップする前に、現在の変数値を取得しておく（方向が同じ場合のみ使用）
         const currentScope = state.scopeStack[state.scopeStack.length - 1];
         const paramValues = new Map<string, bigint | bigint[]>();
-        proc.params.forEach(param => {
-            const val = currentScope.get(param.name);
-            if (val !== undefined) {
-                paramValues.set(param.name, val);
-            }
-        });
+        if (!directionChanged) {
+            proc.params.forEach(param => {
+                const val = currentScope.get(param.name);
+                if (val !== undefined) {
+                    paramValues.set(param.name, val);
+                }
+            });
+        }
 
         // 型情報をクリーンアップ
         proc.params.forEach((param: any) => {
@@ -1536,31 +1617,54 @@ export class DebugEvaluator extends Evaluator {
             state.varTypes.delete(localVar.name);
         });
 
-        // スコープをポップ（これにより、this.setVar が親スコープを対象にするようになる）
+        // スコープをポップ
         state.scopeStack.pop();
 
-        // パラメータを引数の変数に書き戻す
-        context.args.forEach((arg: any, idx: number) => {
-            if (arg.kind === 'variable' || arg.kind === 'array-access') {
-                const param = proc.params[idx];
-                const paramValue = paramValues.get(param.name);
-
-                if (paramValue === undefined) {
-                    throw new Error(`パラメータ ${param.name} の値が見つかりません`);
-                }
-
+        // 引数の書き戻し
+        if (directionChanged && context.savedArgValues) {
+            // 方向が変わった: 入場時の引数値を復元（関数呼び出しをキャンセル）
+            context.args.forEach((arg: any) => {
                 if (arg.kind === 'variable') {
-                    this.setVar(arg.name, paramValue);
-                } else if (arg.kind === 'array-access') {
-                    const arrayValue = this.getVar(arg.name);
-                    if (!Array.isArray(arrayValue)) {
-                        throw new Error(`${arg.name} は配列ではありません`);
+                    const savedValue = context.savedArgValues!.get(arg.name);
+                    if (savedValue !== undefined) {
+                        this.setVar(arg.name, savedValue);
                     }
+                } else if (arg.kind === 'array-access') {
                     const index = this.evalExprPublic(arg.index);
-                    arrayValue[Number(index)] = paramValue as bigint;
+                    const key = `${arg.name}[${index}]`;
+                    const savedValue = context.savedArgValues!.get(key);
+                    if (savedValue !== undefined) {
+                        const arrayValue = this.getVar(arg.name);
+                        if (Array.isArray(arrayValue)) {
+                            arrayValue[Number(index)] = savedValue as bigint;
+                        }
+                    }
                 }
-            }
-        });
+            });
+        } else {
+            // 方向が同じ: 通常通りパラメータ値を書き戻す
+            context.args.forEach((arg: any, idx: number) => {
+                if (arg.kind === 'variable' || arg.kind === 'array-access') {
+                    const param = proc.params[idx];
+                    const paramValue = paramValues.get(param.name);
+
+                    if (paramValue === undefined) {
+                        throw new Error(`パラメータ ${param.name} の値が見つかりません`);
+                    }
+
+                    if (arg.kind === 'variable') {
+                        this.setVar(arg.name, paramValue);
+                    } else if (arg.kind === 'array-access') {
+                        const arrayValue = this.getVar(arg.name);
+                        if (!Array.isArray(arrayValue)) {
+                            throw new Error(`${arg.name} は配列ではありません`);
+                        }
+                        const index = this.evalExprPublic(arg.index);
+                        arrayValue[Number(index)] = paramValue as bigint;
+                    }
+                }
+            });
+        }
     }
 
     private cleanupLocalStatement(context: ExecutionContext): void {

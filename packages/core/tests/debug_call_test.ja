@@ -5,6 +5,7 @@ procedure inc(int val)
 procedure add(int a, int b)
     call inc(a)
     call inc(b)
+    uncall inc(b)
 
 procedure main()
     int x, y
