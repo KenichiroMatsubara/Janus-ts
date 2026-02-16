@@ -4,7 +4,7 @@
 // ============================================================
 
 import { Evaluator, EvaluatorState, Store, VarTypeInfo, DirectionEnum, Scope } from './evaluator';
-import { Program, Stmt, Procedure, Expr } from './ast';
+import { Program, Stmt, Procedure, Expr, Lval } from './ast';
 import { Logger } from './logger';
 
 /**
@@ -229,7 +229,16 @@ export class DebugEvaluator extends Evaluator {
                 state.varTypes.set(decl.name, 'int');
             } else if (decl.kind === 'array') {
                 const size = typeof decl.size === 'bigint' ? decl.size : this.evalExprPublic(decl.size);
-                state.store.set(decl.name, new Array(Number(size)).fill(0n));
+                const arr = new Array(Number(size)).fill(0n);
+                if (decl.initial) {
+                    if (decl.initial.length > Number(size)) {
+                        throw new Error(`配列 ${decl.name} の初期化子がサイズを超えています`);
+                    }
+                    for (let i = 0; i < decl.initial.length; i++) {
+                        arr[i] = decl.initial[i];
+                    }
+                }
+                state.store.set(decl.name, arr);
                 state.varTypes.set(decl.name, 'array');
             } else if (decl.kind === 'stack') {
                 state.store.set(decl.name, []);
@@ -408,21 +417,20 @@ export class DebugEvaluator extends Evaluator {
                     // delocal検証
                     for (let i = 0; i < localStmt.exitExprs.length; i++) {
                         const exitExpr = localStmt.exitExprs[i];
-                        if (exitExpr) {
-                            const exitValue = this.evalExprPublic(exitExpr);
-                            const exitDecl = localStmt.exitDecls[i];
-                            const currentValue = state.scopeStack[state.scopeStack.length - 1].get(exitDecl.name);
+                        // exitExpr is mandatory now
+                        const exitValue = this.evalExprPublic(exitExpr);
+                        const exitDecl = localStmt.exitDecls[i];
+                        const currentValue = state.scopeStack[state.scopeStack.length - 1].get(exitDecl.name);
 
-                            if (currentValue !== exitValue) {
-                                this.assertionFailed = true;
-                                this.assertionFailureInfo = {
-                                    line: localStmt.line || 0,
-                                    message: `local文のexit検証が失敗: ${exitDecl.name}の値が期待値${exitValue}と異なります（実際: ${currentValue}）`,
-                                    procedure: this.getCurrentProcedure(),
-                                    direction: DirectionEnum.Forward
-                                };
-                                return this.getExecutionStateWithLog();
-                            }
+                        if (currentValue !== exitValue) {
+                            this.assertionFailed = true;
+                            this.assertionFailureInfo = {
+                                line: localStmt.line || 0,
+                                message: `local文のexit検証が失敗: ${exitDecl.name}の値が期待値${exitValue}と異なります（実際: ${currentValue}）`,
+                                procedure: this.getCurrentProcedure(),
+                                direction: DirectionEnum.Forward
+                            };
+                            return this.getExecutionStateWithLog();
                         }
                     }
 
@@ -879,7 +887,18 @@ export class DebugEvaluator extends Evaluator {
                         state.varTypes.set(decl.name, 'int');
                     } else if (decl.kind === 'array') {
                         const arraySize = typeof decl.size === 'bigint' ? decl.size : this.evalExprPublic(decl.size);
-                        newScope.set(decl.name, new Array(Number(arraySize)).fill(0n));
+                        // 初期値を設定
+                        const arr = new Array(Number(arraySize)).fill(0n);
+                        if (decl.initial) {
+                            if (decl.initial.length > Number(arraySize)) {
+                                throw new Error(`配列 ${decl.name} の初期化子がサイズを超えています`);
+                            }
+                            for (let j = 0; j < decl.initial.length; j++) {
+                                arr[j] = decl.initial[j];
+                            }
+                        }
+
+                        newScope.set(decl.name, arr);
                         state.varTypes.set(decl.name, 'array');
                     } else if (decl.kind === 'stack') {
                         newScope.set(decl.name, []);
@@ -1002,21 +1021,20 @@ export class DebugEvaluator extends Evaluator {
 
                 for (let i = 0; i < localStmt.initExprs.length; i++) {
                     const initExpr = localStmt.initExprs[i];
-                    if (initExpr) {
-                        const initValue = this.evalExprPublic(initExpr);
-                        const initDecl = localStmt.decls[i];
-                        const currentValue = state.scopeStack[state.scopeStack.length - 1].get(initDecl.name);
+                    // initExpr is mandatory
+                    const initValue = this.evalExprPublic(initExpr);
+                    const initDecl = localStmt.decls[i];
+                    const currentValue = state.scopeStack[state.scopeStack.length - 1].get(initDecl.name);
 
-                        if (currentValue !== initValue) {
-                            this.assertionFailed = true;
-                            this.assertionFailureInfo = {
-                                line: localStmt.line || 0,
-                                message: `local文の初期値検証が失敗（逆実行）: ${initDecl.name}の値が期待値${initValue}と異なります（実際: ${currentValue}）`,
-                                procedure: this.getCurrentProcedure(),
-                                direction: DirectionEnum.Backward
-                            };
-                            return this.getExecutionStateWithLog(DirectionEnum.Backward);
-                        }
+                    if (currentValue !== initValue) {
+                        this.assertionFailed = true;
+                        this.assertionFailureInfo = {
+                            line: localStmt.line || 0,
+                            message: `local文の初期値検証が失敗（逆実行）: ${initDecl.name}の値が期待値${initValue}と異なります（実際: ${currentValue}）`,
+                            procedure: this.getCurrentProcedure(),
+                            direction: DirectionEnum.Backward
+                        };
+                        return this.getExecutionStateWithLog(DirectionEnum.Backward);
                     }
                 }
 
@@ -1232,7 +1250,20 @@ export class DebugEvaluator extends Evaluator {
                     newScope.set(decl.name, exitValue);
                 } else if (decl.kind === 'array') {
                     const arraySize = typeof decl.size === 'bigint' ? decl.size : this.evalExprPublic(decl.size);
-                    newScope.set(decl.name, new Array(Number(arraySize)).fill(0n));
+                    // 初期値を設定
+                    const arr = new Array(Number(arraySize)).fill(0n);
+                    // NOTE: Backwards execution of local (delocal step) usually assumes arrays are zeroed or specific exit condition.
+                    // But if exitDecls has initializers logic? (The AST structure for exitDecls is same VarDecl type)
+                    // Just filling 0n is standard behavior for arrays at exit unless specified.
+                    // We stick with 0n for now as per original code, unless user specifies otherwise.
+                    // Actually, if we look at forward logic, we support decl.initial.
+                    // If we look at backward logic for int, we use exitExprs. 
+                    // Arrays don't have exitExprs in the same parallel way in this code block (localStmt.exitExprs is parallel to decls).
+                    // Wait, exitExprs corresponds to decls indices?
+                    // localStmt.exitExprs[i] corresponds to decls[i].
+                    // If decls[i] is array, does exitExprs[i] exist?
+                    // Array size is in decl.size.
+                    newScope.set(decl.name, arr);
                 } else if (decl.kind === 'stack') {
                     newScope.set(decl.name, []);
                 }
@@ -1535,20 +1566,20 @@ export class DebugEvaluator extends Evaluator {
         return this.evalExpr(expr);
     }
 
-    private setupProcedureCall(proc: Procedure, args: any[]): Map<string, bigint | bigint[]> {
+    private setupProcedureCall(proc: Procedure, args: Lval[]): Map<string, bigint | bigint[]> {
         const state = this.getState();
 
         // 引数の値を評価して保存
         const savedArgValues = new Map<string, bigint | bigint[]>();
-        const argValues = args.map((arg: any, idx: number) => {
-            if (arg.kind === 'variable') {
+        const argValues = args.map((arg, idx) => {
+            if (arg.kind === 'var') {
                 const value = this.getVar(arg.name);
                 if (value === undefined) {
                     throw new Error(`未定義の変数: ${arg.name}`);
                 }
                 savedArgValues.set(arg.name, value);
                 return value;
-            } else if (arg.kind === 'array-access') {
+            } else if (arg.kind === 'array') {
                 const arrayValue = this.getVar(arg.name);
                 if (!Array.isArray(arrayValue)) {
                     throw new Error(`${arg.name} は配列ではありません`);
@@ -1559,7 +1590,8 @@ export class DebugEvaluator extends Evaluator {
                 savedArgValues.set(`${arg.name}[${index}]`, val);
                 return val;
             } else {
-                return this.evalExprPublic(arg);
+                // Lval should only be var or array, but for safety
+                throw new Error(`不正な引数タイプです: ${(arg as any).kind}`);
             }
         });
 
@@ -1624,12 +1656,12 @@ export class DebugEvaluator extends Evaluator {
         if (directionChanged && context.savedArgValues) {
             // 方向が変わった: 入場時の引数値を復元（関数呼び出しをキャンセル）
             context.args.forEach((arg: any) => {
-                if (arg.kind === 'variable') {
+                if (arg.kind === 'var') {
                     const savedValue = context.savedArgValues!.get(arg.name);
                     if (savedValue !== undefined) {
                         this.setVar(arg.name, savedValue);
                     }
-                } else if (arg.kind === 'array-access') {
+                } else if (arg.kind === 'array') {
                     const index = this.evalExprPublic(arg.index);
                     const key = `${arg.name}[${index}]`;
                     const savedValue = context.savedArgValues!.get(key);
@@ -1644,7 +1676,7 @@ export class DebugEvaluator extends Evaluator {
         } else {
             // 方向が同じ: 通常通りパラメータ値を書き戻す
             context.args.forEach((arg: any, idx: number) => {
-                if (arg.kind === 'variable' || arg.kind === 'array-access') {
+                if (arg.kind === 'var' || arg.kind === 'array') {
                     const param = proc.params[idx];
                     const paramValue = paramValues.get(param.name);
 
@@ -1652,9 +1684,9 @@ export class DebugEvaluator extends Evaluator {
                         throw new Error(`パラメータ ${param.name} の値が見つかりません`);
                     }
 
-                    if (arg.kind === 'variable') {
+                    if (arg.kind === 'var') {
                         this.setVar(arg.name, paramValue);
-                    } else if (arg.kind === 'array-access') {
+                    } else if (arg.kind === 'array') {
                         const arrayValue = this.getVar(arg.name);
                         if (!Array.isArray(arrayValue)) {
                             throw new Error(`${arg.name} は配列ではありません`);

@@ -255,10 +255,6 @@ export class Parser {
             return { kind: 'int', name };
         } else if (this.match('KEYWORD', 'stack')) {
             const name = this.expect('IDENTIFIER').value;
-            // スタックは `= nil` を持つ場合がある（無視する）
-            if (this.match('OPERATOR', '=')) {
-                this.expect('KEYWORD', 'nil');
-            }
             return { kind: 'stack', name };
         }
         throw new Error('Expected variable declaration');
@@ -331,7 +327,7 @@ export class Parser {
             const args = [];
             if (!this.check('PUNCTUATION', ')')) {
                 do {
-                    args.push(this.parseExpression());
+                    args.push(this.parseLval());
                 } while (this.match('PUNCTUATION', ','));
             }
             this.expect('PUNCTUATION', ')');
@@ -345,7 +341,7 @@ export class Parser {
             const args = [];
             if (!this.check('PUNCTUATION', ')')) {
                 do {
-                    args.push(this.parseExpression());
+                    args.push(this.parseLval());
                 } while (this.match('PUNCTUATION', ','));
             }
             this.expect('PUNCTUATION', ')');
@@ -407,9 +403,14 @@ export class Parser {
         if (this.match('KEYWORD', 'local')) {
             const decl = this.parseVarDecl();
 
-            // 初期化式
-            let initExpr: Expr | null = null;
-            if (this.match('OPERATOR', '=')) {
+            // 初期化式 (必須)
+            // 配列初期化リテラルがparseVarDeclで処理された場合はスキップ
+            let initExpr: Expr;
+            if (decl.kind === 'array' && decl.initial) {
+                // ダミー式 (evaluatorではdecl.initialが優先される)
+                initExpr = { kind: 'number', value: 0n, line: startLine };
+            } else {
+                this.expect('OPERATOR', '=');
                 initExpr = this.parseExpression();
             }
 
@@ -423,9 +424,12 @@ export class Parser {
             this.expect('KEYWORD', 'delocal');
             const exitDecl = this.parseVarDecl();
 
-            // 終了時の値
-            let exitExpr: Expr | null = null;
-            if (this.match('OPERATOR', '=')) {
+            // 終了時の値 (必須)
+            let exitExpr: Expr;
+            if (exitDecl.kind === 'array' && exitDecl.initial) {
+                exitExpr = { kind: 'number', value: 0n, line: delocalLine };
+            } else {
+                this.expect('OPERATOR', '=');
                 exitExpr = this.parseExpression();
             }
 

@@ -1,0 +1,25 @@
+procedure bubbleSort(int A[], int B[], int n)
+    from i = 0 do
+        from j = 0 do
+            if A[j] > A[j+1] then
+                A[j] <=> A[j+1]
+                B[j] <=> B[j+1]
+            fi B[j] > B[j+1]
+            j += 1
+        loop
+            skip
+        until j = n - 1 - i
+        
+        j -= n - 1 - i
+        i += 1
+    loop
+        skip
+    until i = n - 1
+
+procedure main()
+    int A[5] = {4, 3, 2, 1, 0}
+    int B[5] = {0, 1, 2, 3, 4}
+    int n, i, j
+    n += 5
+    
+    call bubbleSort(A, B, n)

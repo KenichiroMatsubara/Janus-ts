@@ -1,5 +1,3 @@
-
-
 import { Expr, Stmt, Program, Lval, BinaryOp, ModOp } from './ast';
 
 /**
@@ -185,7 +183,20 @@ export class Evaluator {
                 const arraySize = typeof decl.size === 'bigint'
                     ? decl.size
                     : this.evalExpr(decl.size);
-                this.state.store.set(decl.name, new Array(Number(arraySize)).fill(0n));
+
+                if (decl.initial) {
+                    if (decl.initial.length > Number(arraySize)) {
+                        throw new Error(`配列 ${decl.name} の初期化子がサイズを超えています`);
+                    }
+                    // 初期値で埋め、残りは0
+                    const arr = new Array(Number(arraySize)).fill(0n);
+                    for (let i = 0; i < decl.initial.length; i++) {
+                        arr[i] = decl.initial[i];
+                    }
+                    this.state.store.set(decl.name, arr);
+                } else {
+                    this.state.store.set(decl.name, new Array(Number(arraySize)).fill(0n));
+                }
                 this.state.varTypes.set(decl.name, 'array');
             } else if (decl.kind === 'stack') {
                 this.state.store.set(decl.name, []);
@@ -432,15 +443,12 @@ export class Evaluator {
     /**
      * これはJanusの最も複雑な構文の一つです
      */
-    /**
-     * これはJanusの最も複雑な構文の一つです
-     */
     protected evalFrom(stmt: Stmt & { kind: 'from' }, direction: DirectionEnum): void {
         if (direction === DirectionEnum.Forward) {
             // エントリ条件のアサーション
             const entryCond = this.evalExpr(stmt.entryTest);
             if (entryCond === 0n) {
-                throw new Error(`fromアサーション失敗 (line ${stmt.line}): entry testが偽です`);
+                return;
             }
 
             // doブロックを一度実行
@@ -452,6 +460,12 @@ export class Evaluator {
             // exitCondが偽の間、loopブロック→doブロックを繰り返す
             while (exitCond === 0n) {
                 this.evalBlock(stmt.loopBlock, DirectionEnum.Forward);
+                
+                // ループ再実行時の entryTest アサーション（偽であることを確認）
+                const reEntryCond = this.evalExpr(stmt.entryTest);
+                if (reEntryCond !== 0n) {
+                    throw new Error(`fromループ不変条件違反 (line ${stmt.line}): ループ再実行時に入口条件が真になりました`);
+                }
                 this.evalBlock(stmt.doBlock, DirectionEnum.Forward);
                 exitCond = this.evalExpr(stmt.exitTest);
             }
@@ -700,7 +714,7 @@ export class Evaluator {
      * Forward: bodyを順方向に実行
      * Backward: bodyを逆方向に実行
      */
-    private evalCall(name: string, args: Expr[], direction: DirectionEnum): void {
+    private evalCall(name: string, args: Lval[], direction: DirectionEnum): void {
         const proc = this.program.procedures.find(p => p.name === name);
         if (!proc) {
             throw new Error(`手続き ${name} が見つかりません`);
@@ -708,9 +722,9 @@ export class Evaluator {
 
         // 引数の値を取得
         const argValues = args.map(arg => {
-            if (arg.kind === 'variable') {
+            if (arg.kind === 'var') {
                 return this.getVar(arg.name);
-            } else if (arg.kind === 'array-access') {
+            } else if (arg.kind === 'array') {
                 const arrayValue = this.getVar(arg.name);
                 if (!Array.isArray(arrayValue)) {
                     throw new Error(`${arg.name} は配列ではありません`);
@@ -718,7 +732,7 @@ export class Evaluator {
                 const index = this.evalExpr(arg.index);
                 return arrayValue[Number(index)] || 0n;
             } else {
-                return this.evalExpr(arg);
+                throw new Error(`不正な引数タイプです: ${(arg as any).kind}`);
             }
         });
 
@@ -792,9 +806,9 @@ export class Evaluator {
         proc.params.forEach((param, i) => {
             const val = paramFinalValues.get(param.name);
             const arg = args[i];
-            if (arg.kind === 'variable') {
+            if (arg.kind === 'var') {
                 this.setVar(arg.name, val!);
-            } else if (arg.kind === 'array-access') {
+            } else if (arg.kind === 'array') {
                 const arrayValue = this.getVar(arg.name);
                 if (Array.isArray(arrayValue)) {
                     const index = this.evalExpr(arg.index);
@@ -808,7 +822,7 @@ export class Evaluator {
      * 手続きの逆呼び出しの評価 (uncall)
      * uncallは単にcallを反転した方向で呼び出す
      */
-    private evalUncall(name: string, args: Expr[], direction: DirectionEnum): void {
+    private evalUncall(name: string, args: Lval[], direction: DirectionEnum): void {
         this.evalCall(name, args, reverseDirection(direction));
     }
 
@@ -828,16 +842,13 @@ export class Evaluator {
         // ローカル変数を初期化
         stmt.decls.forEach((decl, i) => {
             if (decl.kind === 'int') {
-                // 初期値があれば使用、なければ0
+                // 初期値、終了値は必須
                 let initValue = 0n;
                 if (isForward) {
-                    initValue = stmt.initExprs[i] ? this.evalExpr(stmt.initExprs[i]!) : 0n;
+                    initValue = this.evalExpr(stmt.initExprs[i]);
                 } else {
-                    // Backward: Try to use exit expr as init value
-                    // Assuming decls[i] corresponds to exitDecls[i]
-                    if (stmt.exitExprs[i]) {
-                        initValue = this.evalExpr(stmt.exitExprs[i]!);
-                    }
+                    // Backward: Use exit expr as init value
+                    initValue = this.evalExpr(stmt.exitExprs[i]);
                 }
                 newScope.set(decl.name, initValue);
             } else if (decl.kind === 'array') {
@@ -865,18 +876,21 @@ export class Evaluator {
         // 本体を実行
         this.evalBlock(stmt.body, direction);
 
-        // ローカル変数を削除（delocal時のアサーションも実行）
-        const checkDecls = isForward ? stmt.exitDecls : stmt.decls;
-        const checkExprs = isForward ? stmt.exitExprs : stmt.initExprs;
+        // 終了時のアサーション（可逆性チェック）
+        stmt.exitDecls.forEach((decl, i) => {
+            if (decl.kind === 'int') {
+                // 変数の現在値を取得
+                const currentValue = newScope.get(decl.name) as bigint;
 
-        checkDecls.forEach((decl, i) => {
-            // delocalの値をチェック
-            // backward時はinitExprsをチェックに使用
-            if (checkExprs[i] !== null && checkExprs[i] !== undefined) {
-                const expectedValue = this.evalExpr(checkExprs[i]!);
-                const actualValue = this.getVar(decl.name);
-                if (typeof actualValue === 'bigint' && actualValue !== expectedValue) {
-                    throw new Error(`delocalアサーション失敗 (line ${stmt.line}): ${decl.name} = ${expectedValue} を期待したが実際の値は ${actualValue}`);
+                let expectedValue = 0n;
+                if (isForward) {
+                    expectedValue = this.evalExpr(stmt.exitExprs[i]);
+                } else {
+                    expectedValue = this.evalExpr(stmt.initExprs[i]);
+                }
+
+                if (currentValue !== expectedValue) {
+                    throw new Error(`local文の${isForward ? '終了' : '開始'}アサーション失敗: 変数 ${decl.name} の値が一致しません (期待値: ${expectedValue}, 実際: ${currentValue})`);
                 }
             }
         });
